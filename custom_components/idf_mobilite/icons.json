@@ -12,6 +12,40 @@
         "state": {
           "0": "mdi:message-outline"
         }
+      },
+      "next_delay": {
+        "default": "mdi:clock-alert-outline"
+      },
+      "next_status": {
+        "default": "mdi:clock-outline",
+        "state": {
+          "on_time": "mdi:clock-check-outline",
+          "delayed": "mdi:clock-alert-outline",
+          "early": "mdi:clock-fast",
+          "at_stop": "mdi:bus-stop",
+          "theoretical": "mdi:clock-outline"
+        }
+      },
+      "traffic_status": {
+        "default": "mdi:check-circle",
+        "state": {
+          "ok": "mdi:check-circle",
+          "info": "mdi:information",
+          "warn": "mdi:alert",
+          "stop": "mdi:close-octagon"
+        }
+      },
+      "last_update": {
+        "default": "mdi:update"
+      },
+      "quota_stop_monitoring": {
+        "default": "mdi:gauge"
+      },
+      "quota_navitia": {
+        "default": "mdi:gauge"
+      },
+      "quota_disruptions_bulk": {
+        "default": "mdi:gauge"
       }
     },
     "binary_sensor": {

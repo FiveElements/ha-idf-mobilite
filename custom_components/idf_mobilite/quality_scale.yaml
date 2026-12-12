@@ -5,7 +5,7 @@ rules:
     comment: The integration registers no action.
   appropriate-polling:
     status: done
-    comment: Departures every 60 s by default (30-900 s), traffic messages every 5 min (120-3600 s); PRIM updates real-time data about once a minute.
+    comment: Departures every 60 s by default (30-900 s), stretched up to 15 min when the next departure is far away (adaptive option) and to the daily quota; traffic messages come from one network-wide feed per instance every 5 min (120-3600 s); system options can disable polling and homeassistant.update_entity refreshes on demand.
   brands:
     status: done
     comment: Brand images ship in custom_components/idf_mobilite/brand/ and icon.png at the repository root is the HACS listing.
@@ -63,12 +63,12 @@ rules:
   docs-use-cases: done
   dynamic-devices: done
   entity-category:
-    status: exempt
-    comment: Every entity is primary data of a stop; none is configuration or diagnostic.
+    status: done
+    comment: The last poll and quota sensors are diagnostic; the rest is primary data of a stop.
   entity-device-class: done
   entity-disabled-by-default:
-    status: exempt
-    comment: The four entities of a stop are all meant to be used; a stop the user does not want is removed as a whole.
+    status: done
+    comment: The Navitia and network feed quota sensors are disabled by default; they only matter while troubleshooting.
   entity-translations: done
   exception-translations: done
   icon-translations: done
@@ -76,8 +76,8 @@ rules:
     status: done
     comment: The entry reconfigures its API key; each stop subentry reconfigures its name, line filter and number of departures.
   repair-issues:
-    status: exempt
-    comment: The only failure the user can fix is a rejected key, handled by the reauthentication flow.
+    status: done
+    comment: quota_low and quota_exhausted tell the user the PRIM daily quota is short or spent; a rejected key goes through reauthentication.
   stale-devices:
     status: done
     comment: A device belongs to a stop subentry; deleting the subentry removes its device and entities.

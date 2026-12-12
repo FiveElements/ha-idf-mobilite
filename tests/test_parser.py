@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -554,3 +554,453 @@ def test_navitia_open_ended_period() -> None:
     # No end: valid until further notice, not until now.
     assert msgs[0]["valid_until"] is None
     assert msgs[1]["valid_until"] is not None
+
+
+def _train_visit(**call: Any) -> dict[str, Any]:
+    visit = _visit("C09003", "Terminus Est", "2026-12-12T10:05:00Z", **call)
+    journey = visit["MonitoredVehicleJourney"]
+    journey["FramedVehicleJourneyRef"] = {
+        "DataFrameRef": {"value": "any"},
+        "DatedVehicleJourneyRef": "900001-J1",
+    }
+    journey["DirectionRef"] = {"value": "Aller"}
+    journey["DestinationName"] = [{"value": "Terminus Est"}]
+    journey["VehicleFeatureRef"] = ["shortTrain"]
+    return visit
+
+
+def test_visit_extra_keys_train() -> None:
+    [dep] = parser.parse_stop_monitoring(
+        _sm(
+            _train_visit(
+                DepartureStopAssignment={
+                    "ExpectedQuayRef": {"value": "STIF:StopPoint:Q:900001:"}
+                },
+                DepartureBoardingActivity="boarding",
+            )
+        ),
+        NOW,
+    )
+    assert dep["journey_ref"] == "900001-J1"
+    assert dep["direction_ref"] == "Aller"
+    assert dep["quay_ref"] == "STIF:StopPoint:Q:900001:"
+    assert dep["vehicle_features"] == ["shortTrain"]
+    assert dep["train_length"] == "short"
+    assert dep["boarding"] is True
+    assert dep["destination_name"] == "Terminus Est"
+
+
+def test_visit_extra_keys_bus() -> None:
+    visit = {
+        "MonitoringRef": {"value": "STIF:StopPoint:Q:900001:"},
+        "MonitoredVehicleJourney": {
+            "LineRef": {"value": "STIF:Line::C09002:"},
+            "DestinationName": [{"value": "Porte Démo par le centre-ville"}],
+            "VehicleFeatureRef": [],
+            "MonitoredCall": {
+                "DestinationDisplay": [{"value": "Porte Démo"}],
+                "ExpectedDepartureTime": "2026-12-12T10:05:00+01:00",
+                "ArrivalStopAssignment": {"ExpectedQuayRef": {"value": ""}},
+            },
+        },
+    }
+    [dep] = parser.parse_stop_monitoring(_sm(visit), NOW - timedelta(hours=1))
+    assert dep["destination"] == "Porte Démo"
+    assert dep["destination_name"] == "Porte Démo par le centre-ville"
+    assert dep["quay_ref"] is None
+    assert dep["train_length"] is None
+    assert dep["journey_ref"] is None
+    assert dep["direction_ref"] is None
+    assert dep["delay"] is None
+    assert dep["realtime"] is True
+    assert dep["siri_status"] is None
+
+
+def test_long_train_wrapped() -> None:
+    visit = _train_visit()
+    visit["MonitoredVehicleJourney"]["VehicleFeatureRef"] = [{"value": "longTrain"}]
+    [dep] = parser.parse_stop_monitoring(_sm(visit), NOW)
+    assert dep["train_length"] == "long"
+
+
+@pytest.mark.parametrize(
+    ("activity", "boarding"),
+    [("noBoarding", False), ("passthru", False), ("boarding", True), (None, True)],
+)
+def test_no_boarding(activity: str | None, boarding: bool) -> None:
+    call = {"DepartureBoardingActivity": activity} if activity else {}
+    [dep] = parser.parse_stop_monitoring(_sm(_train_visit(**call)), NOW)
+    assert dep["boarding"] is boarding
+
+
+@pytest.mark.parametrize(
+    ("status", "seconds", "expected", "delay"),
+    [
+        ("onTime", 170, "delayed", 3),
+        ("onTime", 44, "onTime", 1),
+        ("cancelled", 300, "cancelled", 5),
+    ],
+)
+def test_ontime_status_overridden_by_delay(
+    status: str, seconds: int, expected: str, delay: int
+) -> None:
+    aimed = datetime(2026, 12, 12, 10, 5, tzinfo=UTC)
+    visit = _train_visit(
+        AimedDepartureTime=aimed.isoformat(),
+        ExpectedDepartureTime=(aimed + timedelta(seconds=seconds)).isoformat(),
+        DepartureStatus=status,
+    )
+    [dep] = parser.parse_stop_monitoring(_sm(visit), NOW)
+    assert dep["status"] == expected
+    assert dep["siri_status"] == status
+    assert dep["delay"] == delay
+
+
+def test_dedupe_by_journey_ref() -> None:
+    first = _train_visit(ExpectedDepartureTime="2026-12-12T10:05:00Z")
+    second = _train_visit(ExpectedDepartureTime="2026-12-12T10:05:01Z")
+    second["MonitoringRef"] = {"value": "STIF:StopArea:SP:900100:"}
+    deps = parser.parse_stop_monitoring(_sm(first, second), NOW)
+    assert len(deps) == 1
+    # A loop bus passing twice, 40 minutes apart, is two departures.
+    later = _train_visit(ExpectedDepartureTime="2026-12-12T11:15:00Z")
+    deps = parser.parse_stop_monitoring(_sm(first, later), NOW)
+    assert len(deps) == 2
+
+
+def test_clean_text_pictograms() -> None:
+    text = parser.clean_text(
+        "<p>Gare Démo <RER>. Suivez&nbsp;les&#233; <METRO> "
+        "&lt;img onerror=x&gt;</p><br/>"
+    )
+    assert text == "Gare Démo (RER). Suivez lesé (Métro)"
+
+
+BULK_NOW = datetime(2026, 12, 12, 10, 0, tzinfo=UTC)
+
+
+def _nav(delta_minutes: int) -> str:
+    when = BULK_NOW + timedelta(minutes=delta_minutes)
+    return when.astimezone(parser.PARIS).strftime("%Y%m%dT%H%M%S")
+
+
+def _bulk_disruption(identifier: str, **fields: Any) -> dict[str, Any]:
+    return {
+        "id": identifier,
+        "applicationPeriods": [{"begin": _nav(-60), "end": _nav(60)}],
+        "lastUpdate": _nav(-30),
+        "cause": "PERTURBATION",
+        "severity": "PERTURBEE",
+        "title": "Trafic perturbé",
+        "message": "<p>Trafic perturbé entre Gare Démo et Porte Démo.</p>",
+        **fields,
+    }
+
+
+def _line(line_id: str, *objects: tuple[str, str, list[str]]) -> dict[str, Any]:
+    return {
+        "id": f"line:IDFM:{line_id}",
+        "shortName": "T9",
+        "mode": "Tramway",
+        "impactedObjects": [
+            {"type": kind, "id": oid, "disruptionIds": ids}
+            for kind, oid, ids in objects
+        ],
+    }
+
+
+def _bulk_messages(
+    disruptions: list[dict[str, Any]],
+    lines: list[dict[str, Any]],
+    line_ids: tuple[str, ...] = ("C09001",),
+    refs: tuple[str, ...] = ("STIF:StopPoint:Q:900001:",),
+    now: datetime = BULK_NOW,
+) -> list[dict[str, Any]]:
+    index = parser.parse_disruptions_bulk(
+        {
+            "disruptions": disruptions,
+            "lines": lines,
+            "lastUpdatedDate": "2026-12-12T09:59:00.000Z",
+        }
+    )
+    return parser.bulk_messages(index, line_ids, parser.bulk_stop_ids(refs), now)
+
+
+LINE_OBJ = ("line", "line:IDFM:C09001", ["d1"])
+
+
+def test_bulk_blocking_line() -> None:
+    [msg] = _bulk_messages(
+        [_bulk_disruption("d1", severity="BLOQUANTE")], [_line("C09001", LINE_OBJ)]
+    )
+    assert msg["severity"] == "perturbation"
+    assert msg["effect"] == "NO_SERVICE"
+    assert msg["category"] == "interrupted"
+    assert msg["scope"] == "line"
+    assert msg["source"] == "bulk"
+    assert msg["cause"] == "perturbation"
+    assert msg["channel"] == "Perturbation"
+    assert msg["lines"] == ["C09001"]
+    assert msg["updated_at"] == (BULK_NOW - timedelta(minutes=30)).isoformat()
+    assert msg["active_from"] == (BULK_NOW - timedelta(minutes=60)).isoformat()
+    assert msg["valid_until"] == (BULK_NOW + timedelta(minutes=60)).isoformat()
+
+
+def test_bulk_blocking_section() -> None:
+    section = {
+        "lineId": "line:IDFM:C09001",
+        "from": {"type": "stop_area", "id": "x", "name": "Gare Démo"},
+        "to": {"type": "stop_area", "id": "y", "name": "Porte Démo"},
+    }
+    [msg] = _bulk_messages(
+        [_bulk_disruption("d1", severity="BLOQUANTE", impactedSections=[section])],
+        [_line("C09001", LINE_OBJ)],
+    )
+    assert msg["effect"] == "REDUCED_SERVICE"
+    assert msg["category"] == "partially_interrupted"
+    assert msg["sections"] == [
+        {"line_id": "C09001", "from": "Gare Démo", "to": "Porte Démo"}
+    ]
+
+
+def test_bulk_stop_point_only_for_monitored_stop() -> None:
+    disruptions = [_bulk_disruption("d1", severity="BLOQUANTE", cause="TRAVAUX")]
+    [msg] = _bulk_messages(
+        disruptions,
+        [_line("C09001", ("stop_point", "stop_point:IDFM:900001", ["d1"]))],
+    )
+    assert msg["category"] == "stop_closed"
+    assert msg["effect"] == "STOP_MOVED"
+    assert msg["scope"] == "stop"
+    assert msg["channel"] == "Travaux"
+    assert msg["cause"] == "travaux"
+    assert not _bulk_messages(
+        disruptions,
+        [_line("C09001", ("stop_point", "stop_point:IDFM:900099", ["d1"]))],
+    )
+    [area] = _bulk_messages(
+        disruptions,
+        [
+            _line(
+                "C09001",
+                ("stop_point", "stop_point:IDFM:monomodalStopPlace:900010", ["d1"]),
+            )
+        ],
+        refs=("STIF:StopArea:SP:900010:",),
+    )
+    assert area["scope"] == "stop"
+
+
+def test_bulk_line_and_stop_point_is_line_scope() -> None:
+    [msg] = _bulk_messages(
+        [_bulk_disruption("d1", severity="BLOQUANTE")],
+        [
+            _line(
+                "C09001",
+                ("stop_point", "stop_point:IDFM:900001", ["d1"]),
+                LINE_OBJ,
+            )
+        ],
+    )
+    assert msg["scope"] == "line"
+    assert msg["category"] == "interrupted"
+
+
+@pytest.mark.parametrize(
+    ("severity", "category", "level"),
+    [
+        ("PERTURBEE", "disrupted", "perturbation"),
+        ("INFORMATION", "information", "information"),
+        ("AUTRE", "information", "information"),
+        ("", "information", "information"),
+    ],
+)
+def test_bulk_severity_mapping(severity: str, category: str, level: str) -> None:
+    [msg] = _bulk_messages(
+        [_bulk_disruption("d1", severity=severity, cause="?")],
+        [_line("C09001", LINE_OBJ)],
+    )
+    assert msg["category"] == category
+    assert msg["severity"] == level
+    assert msg["effect"] is None
+    assert msg["cause"] is None
+    assert msg["channel"] == "Information"
+
+
+def test_bulk_equipment() -> None:
+    [msg] = _bulk_messages(
+        [
+            _bulk_disruption(
+                "d1",
+                severity="BLOQUANTE",
+                title="Ascenseur hors service",
+                message="Ascenseur hors service à Gare Démo",
+            )
+        ],
+        [_line("C09001", LINE_OBJ)],
+    )
+    assert msg["category"] == "equipment"
+    assert msg["severity"] == "information"
+    assert msg["effect"] == "ACCESSIBILITY_ISSUE"
+
+
+def test_bulk_periods() -> None:
+    lines = [_line("C09001", LINE_OBJ)]
+    future = [{"begin": _nav(30), "end": _nav(90)}]
+    past = [{"begin": _nav(-90), "end": _nav(-30)}]
+    assert not _bulk_messages(
+        [_bulk_disruption("d1", applicationPeriods=future)], lines
+    )
+    assert not _bulk_messages([_bulk_disruption("d1", applicationPeriods=past)], lines)
+    current = {"begin": _nav(-10), "end": _nav(10)}
+    [msg] = _bulk_messages(
+        [_bulk_disruption("d1", applicationPeriods=[*past, current, *future])], lines
+    )
+    assert msg["valid_until"] == (BULK_NOW + timedelta(minutes=10)).isoformat()
+    assert msg["active_from"] == (BULK_NOW - timedelta(minutes=10)).isoformat()
+    [msg] = _bulk_messages([_bulk_disruption("d1", applicationPeriods=[])], lines)
+    assert msg["valid_until"] is None
+    assert msg["active_from"] is None
+    [msg] = _bulk_messages([_bulk_disruption("d1", applicationPeriods=[{}])], lines)
+    assert msg["valid_until"] is None
+
+
+def test_bulk_one_message_for_several_lines() -> None:
+    [msg] = _bulk_messages(
+        [_bulk_disruption("d1")],
+        [
+            _line("C09001", LINE_OBJ),
+            {
+                **_line("C09002", ("line", "line:IDFM:C09002", ["d1"])),
+                "shortName": "999",
+            },
+            _line("C09003", ("network", "network:IDFM:Demo", ["d1"])),
+        ],
+        line_ids=("C09002", "C09001", "C09003"),
+    )
+    assert msg["lines"] == ["C09001", "C09002", "C09003"]
+    assert msg["scope"] == "network"
+
+
+def test_bulk_gravest_category_kept() -> None:
+    section = {"lineId": "line:IDFM:C09002", "from": {"name": "A"}, "to": {"name": "B"}}
+    [msg] = _bulk_messages(
+        [_bulk_disruption("d1", severity="BLOQUANTE", impactedSections=[section])],
+        [
+            _line("C09001", ("stop_point", "stop_point:IDFM:900001", ["d1"])),
+            _line("C09002", ("line", "line:IDFM:C09002", ["d1"])),
+            _line("C09003", ("line", "line:IDFM:C09003", ["d1"])),
+        ],
+        line_ids=("C09001", "C09002", "C09003"),
+    )
+    assert msg["category"] == "interrupted"
+    assert msg["effect"] == "NO_SERVICE"
+    assert msg["sections"] == [{"line_id": "C09002", "from": "A", "to": "B"}]
+
+
+def test_bulk_text_fallbacks() -> None:
+    lines = [_line("C09001", LINE_OBJ)]
+    [msg] = _bulk_messages(
+        [_bulk_disruption("d1", message="", shortMessage="Court")], lines
+    )
+    assert msg["text"] == "Court"
+    assert msg["title"] == "Trafic perturbé"
+    [msg] = _bulk_messages([_bulk_disruption("d1", message=None)], lines)
+    assert msg["text"] == "Trafic perturbé"
+    assert msg["title"] == ""
+    assert not _bulk_messages([_bulk_disruption("d1", message="", title="")], lines)
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        None,
+        [],
+        {"disruptions": "x", "lines": 3},
+        {"disruptions": [1, {"id": None}, {"title": "x"}], "lines": [1, {"id": 2}]},
+        {
+            "disruptions": [
+                _bulk_disruption("d1", applicationPeriods=[{"begin": "bad"}])
+            ],
+            "lines": [
+                {
+                    "id": "line:IDFM:C09001",
+                    "impactedObjects": [
+                        {"type": "line", "disruptionIds": "d1"},
+                        {"type": "other", "disruptionIds": ["d1"]},
+                        "x",
+                    ],
+                }
+            ],
+        },
+    ],
+)
+def test_bulk_malformed(payload: Any) -> None:
+    index = parser.parse_disruptions_bulk(payload)
+    assert index.last_updated is None
+    parser.bulk_messages(index, ["C09001"], frozenset(), BULK_NOW)
+
+
+def test_bulk_bytes() -> None:
+    assert not parser.parse_disruptions_bulk_bytes(b"not json").disruptions
+    assert not parser.parse_disruptions_bulk_bytes(b"[]").by_line
+    index = parser.parse_disruptions_bulk_bytes(
+        b'{"lastUpdatedDate": "2026-12-12T09:59:00.000Z", "lines": '
+        b'[{"id": "line:IDFM:C09001", "name": "T9", "mode": "Tramway"}]}'
+    )
+    assert index.last_updated == datetime(2026, 12, 12, 9, 59, tzinfo=UTC)
+    assert index.line_names == {"C09001": ("T9", "Tramway")}
+
+
+def test_bulk_stop_ids() -> None:
+    assert parser.bulk_stop_ids(
+        ["STIF:StopPoint:Q:900001:", "STIF:StopArea:SP:900010:", "other"]
+    ) == frozenset(
+        {"stop_point:IDFM:900001", "stop_point:IDFM:monomodalStopPlace:900010"}
+    )
+
+
+def test_all_sources_share_message_keys() -> None:
+    siri = parser.parse_general_messages(
+        {
+            "Siri": {
+                "ServiceDelivery": {
+                    "GeneralMessageDelivery": [
+                        {
+                            "InfoMessage": [
+                                {
+                                    "InfoChannelRef": {"value": "Perturbation"},
+                                    "Content": {
+                                        "Message": [
+                                            {"MessageText": {"value": "Incident"}}
+                                        ]
+                                    },
+                                }
+                            ]
+                        }
+                    ]
+                }
+            }
+        },
+        BULK_NOW,
+        "C09001",
+    )
+    navitia = parser.parse_navitia_line_reports(
+        {
+            "disruptions": [
+                {
+                    "id": "n1",
+                    "updated_at": _nav(-5),
+                    "severity": {"effect": "NO_SERVICE"},
+                    "messages": [{"text": "Coupé", "channel": {"types": ["web"]}}],
+                }
+            ]
+        },
+        BULK_NOW,
+        "C09001",
+    )
+    [bulk] = _bulk_messages([_bulk_disruption("d1")], [_line("C09001", LINE_OBJ)])
+    assert set(siri[0]) == set(navitia[0]) == set(bulk)
+    assert siri[0]["category"] == "disrupted"
+    assert navitia[0]["category"] == "interrupted"
+    assert navitia[0]["updated_at"] == (BULK_NOW - timedelta(minutes=5)).isoformat()

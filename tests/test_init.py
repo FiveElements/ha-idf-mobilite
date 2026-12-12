@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 import aiohttp
 from freezegun.api import FrozenDateTimeFactory
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from custom_components.idf_mobilite.const import DOMAIN
 from custom_components.idf_mobilite.diagnostics import (
@@ -28,9 +28,11 @@ from .conftest import (
     QUAY_A,
     QUAY_B,
     FakeServers,
-    general_message,
-    info_message,
-    iso_in,
+    bulk,
+    bulk_disruption,
+    bulk_line,
+    bulk_period,
+    line_disruption,
     stop_monitoring,
     stop_subentry,
     visit,
@@ -40,6 +42,7 @@ NEXT = "sensor.gare_demo_next_departure"
 MINUTES = "sensor.gare_demo_minutes_until_departure"
 MESSAGES = "sensor.gare_demo_traffic_messages"
 DISRUPTION = "binary_sensor.gare_demo_disruption"
+TRAFFIC = "sensor.gare_demo_traffic_status"
 
 
 async def _tick(
@@ -50,7 +53,8 @@ async def _tick(
 ) -> None:
     """Advance time and poll now, as the scheduled refresh would."""
     freezer.tick(timedelta(seconds=seconds))
-    await entry.runtime_data.async_refresh()
+    await entry.runtime_data.messages.async_refresh()
+    await entry.runtime_data.departures.async_refresh()
     await hass.async_block_till_done()
 
 
@@ -65,13 +69,23 @@ async def test_setup_creates_device_and_entities(
     assert device.name == "Gare Démo"
     assert device.model == "Paris"
     entities = er.async_entries_for_config_entry(er.async_get(hass), loaded.entry_id)
-    assert {e.translation_key for e in entities} == {
+    stop_entities = [e for e in entities if e.config_subentry_id == subentry_id]
+    assert {e.translation_key for e in stop_entities} == {
         "next_departure",
         "minutes_until_next",
+        "next_delay",
+        "next_status",
+        "traffic_status",
         "traffic_messages",
+        "last_update",
         "disruption",
     }
-    assert all(e.config_subentry_id == subentry_id for e in entities)
+    # The quota sensors belong to the entry (the API key), not to a stop.
+    assert {e.translation_key for e in entities if e.config_subentry_id is None} == {
+        "quota_stop_monitoring",
+        "quota_navitia",
+        "quota_disruptions_bulk",
+    }
 
 
 async def test_board(hass: HomeAssistant, loaded: MockConfigEntry) -> None:
@@ -114,10 +128,10 @@ async def test_line_filter_and_limit(hass: HomeAssistant, servers: FakeServers) 
     await hass.async_block_till_done()
     deps = hass.states.get(NEXT).attributes["departures"]
     assert [d["line_id"] for d in deps] == [LINE_BUS]
-    # Messages are fetched for the filtered lines only.
-    assert {c.params["LineRef"] for c in servers.calls_to("general-message")} == {
-        f"STIF:Line::{LINE_BUS}:"
-    }
+    # Messages are kept for the filtered lines only.
+    assert [line["line_id"] for line in hass.states.get(NEXT).attributes["lines"]] == [
+        LINE_BUS
+    ]
 
 
 async def test_cancelled_first_departure(
@@ -149,9 +163,23 @@ async def test_no_departure(
 async def test_messages_and_disruption(
     hass: HomeAssistant, servers: FakeServers, entry: MockConfigEntry
 ) -> None:
-    servers.messages[LINE_TRAM] = general_message(
-        info_message("m1", LINE_TRAM, "Trafic interrompu entre A et B"),
-        info_message("m2", LINE_TRAM, "Ascenseur en panne", channel="Information"),
+    servers.feed = bulk(
+        disruptions=[
+            bulk_disruption(
+                "d1",
+                severity="BLOQUANTE",
+                title="Trafic interrompu",
+                message="<p>Trafic interrompu entre Gare Démo et Porte Démo.</p>",
+            ),
+            bulk_disruption(
+                "d2",
+                severity="INFORMATION",
+                cause="INFORMATION",
+                title="Ascenseur en panne",
+                message="Ascenseur hors service à Gare Démo.",
+            ),
+        ],
+        lines=[bulk_line(LINE_TRAM, ("line", f"line:IDFM:{LINE_TRAM}", ["d1", "d2"]))],
     )
     entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(entry.entry_id)
@@ -160,68 +188,20 @@ async def test_messages_and_disruption(
     disruption = hass.states.get(DISRUPTION)
     assert disruption.state == "on"
     assert disruption.attributes["lines"] == ["T9"]
-    assert disruption.attributes["titles"] == ["Trafic interrompu entre A et B"]
+    assert disruption.attributes["titles"] == ["Trafic interrompu"]
+    assert disruption.attributes["categories"] == ["interrupted"]
     messages = hass.states.get(NEXT).attributes["messages"]
     assert messages[0]["severity"] == "perturbation"
+    assert messages[0]["effect"] == "NO_SERVICE"
+    assert messages[0]["source"] == "bulk"
     assert messages[0]["line_names"] == ["T9"]
-
-
-async def test_messages_fall_back_to_navitia(
-    hass: HomeAssistant, servers: FakeServers, entry: MockConfigEntry
-) -> None:
-    servers.set("general-message", (404, "<html>Resource not found</html>"))
-
-    def reports(call: Any) -> tuple[int, Any]:
-        if LINE_BUS not in call.url.path:
-            return 404, None
-        return 200, {
-            "disruptions": [
-                {
-                    "id": "n1",
-                    "status": "active",
-                    "severity": {"name": "Bloquante", "effect": "NO_SERVICE"},
-                    "messages": [
-                        {"text": "Ligne interrompue", "channel": {"types": ["web"]}}
-                    ],
-                }
-            ]
-        }
-
-    servers.set("line_reports", reports)
-    entry.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(entry.entry_id)
-    await hass.async_block_till_done()
-    [message] = hass.states.get(MESSAGES).attributes["messages"]
-    assert message["source"] == "navitia"
-    assert message["effect"] == "NO_SERVICE"
-    assert message["lines"] == [LINE_BUS]
-
-
-async def test_message_errors_are_not_fatal(
-    hass: HomeAssistant,
-    servers: FakeServers,
-    entry: MockConfigEntry,
-    freezer: FrozenDateTimeFactory,
-) -> None:
-    servers.messages[LINE_TRAM] = general_message(
-        info_message("m1", LINE_TRAM, "Incident")
-    )
-    entry.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(entry.entry_id)
-    await hass.async_block_till_done()
-    assert hass.states.get(MESSAGES).state == "1"
-
-    servers.set("general-message", (500, {}))
-    servers.set("referentiel-des-lignes", (500, {}))
-    await _tick(hass, freezer, 301, entry)
-    # The previous message survives a failed refresh.
-    assert hass.states.get(MESSAGES).state == "1"
-    assert hass.states.get(NEXT).state != STATE_UNAVAILABLE
-
-    # Not due yet: no new request.
-    count = len(servers.calls_to("general-message"))
-    await _tick(hass, freezer, 61, entry)
-    assert len(servers.calls_to("general-message")) == count
+    assert messages[1]["category"] == "equipment"
+    assert hass.states.get(TRAFFIC).state == "stop"
+    assert hass.states.get(TRAFFIC).attributes["lines"] == {"999": "ok", "T9": "stop"}
+    # One request for the whole network, none per line.
+    assert len(servers.calls_to("disruptions_bulk")) == 1
+    assert not servers.calls_to("general-message")
+    assert not servers.calls_to("line_reports")
 
 
 async def test_line_info_refreshed_daily(
@@ -250,7 +230,7 @@ async def test_partial_failure_keeps_other_quay(
         return 200, servers.departures[QUAY_B]()
 
     servers.set("stop-monitoring", only_b)
-    await _tick(hass, freezer, 240, loaded)
+    await _tick(hass, freezer, 300, loaded)
     state = hass.states.get(NEXT)
     # Quay A keeps its departures still ahead (the 3 min tram has left);
     # quay B is fresh.
@@ -282,7 +262,7 @@ async def test_total_failure_keeps_previous_board(
     assert len(first["departures"]) == 3
 
     servers.set("stop-monitoring", aiohttp.ClientConnectionError())
-    await _tick(hass, freezer, 240, entry_a)
+    await _tick(hass, freezer, 300, entry_a)
     # The only quay failed: the board stays, minus what has left.
     state = hass.states.get(NEXT)
     assert state.state != STATE_UNAVAILABLE
@@ -316,7 +296,9 @@ async def test_unexpected_error_is_logged(
     caplog: Any,
 ) -> None:
     with patch.object(
-        loaded.runtime_data.client, "stop_monitoring", side_effect=RuntimeError()
+        loaded.runtime_data.departures.client,
+        "stop_monitoring",
+        side_effect=RuntimeError(),
     ):
         await _tick(hass, freezer, 61, loaded)
     state = hass.states.get(NEXT)
@@ -331,56 +313,25 @@ async def test_rate_limit_pauses_polling(
     loaded: MockConfigEntry,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    servers.set("stop-monitoring", (429, {}))
+    # The daily quota of stop-monitoring is spent: that family waits.
+    servers.set(
+        "stop-monitoring",
+        (429, {}, {"x-ratelimit-remaining-day": "0"}),
+    )
     await _tick(hass, freezer, 61, loaded)
     assert hass.states.get(NEXT).state != STATE_UNAVAILABLE
     servers.overrides.clear()
-    count = len(servers.calls)
-    # Within the pause, not a single request.
+    count = len(servers.calls_to("stop-monitoring"))
+    # Within the block, not a single request.
     await _tick(hass, freezer, 61, loaded)
-    assert len(servers.calls) == count
+    assert len(servers.calls_to("stop-monitoring")) == count
     assert "429" in hass.states.get(NEXT).attributes["errors"][0]
-    await _tick(hass, freezer, 61, loaded)
-    assert len(servers.calls) > count
+    await _tick(hass, freezer, 15 * 60, loaded)
+    assert len(servers.calls_to("stop-monitoring")) > count
     assert hass.states.get(NEXT).attributes["errors"] == []
 
 
-async def test_rate_limit_on_messages_pauses_polling(
-    hass: HomeAssistant,
-    servers: FakeServers,
-    loaded: MockConfigEntry,
-    freezer: FrozenDateTimeFactory,
-) -> None:
-    servers.set("general-message", (429, {}))
-    await _tick(hass, freezer, 301, loaded)
-    count = len(servers.calls)
-    await _tick(hass, freezer, 61, loaded)
-    assert len(servers.calls) == count
-
-
-async def test_failing_line_does_not_refetch_every_line(
-    hass: HomeAssistant,
-    servers: FakeServers,
-    loaded: MockConfigEntry,
-    freezer: FrozenDateTimeFactory,
-) -> None:
-    def bus_fails(call: Any) -> tuple[int, Any]:
-        if LINE_BUS in call.params["LineRef"]:
-            return 500, {}
-        return 200, general_message()
-
-    servers.set("general-message", bus_fails)
-    await _tick(hass, freezer, 301, loaded)
-    count = len(servers.calls_to("general-message"))
-    assert (
-        f"{LINE_BUS}: general-message: HTTP 500"
-        in (hass.states.get(NEXT).attributes["errors"])
-    )
-    await _tick(hass, freezer, 61, loaded)
-    assert len(servers.calls_to("general-message")) == count
-
-
-async def test_new_line_fetches_only_its_messages(
+async def test_new_line_fetches_only_its_reference_data(
     hass: HomeAssistant,
     servers: FakeServers,
     loaded: MockConfigEntry,
@@ -391,9 +342,6 @@ async def test_new_line_fetches_only_its_messages(
     )
     servers.calls.clear()
     await _tick(hass, freezer, 61, loaded)
-    assert [c.params["LineRef"] for c in servers.calls_to("general-message")] == [
-        f"STIF:Line::{LINE_RER}:"
-    ]
     [ref_call] = servers.calls_to("referentiel-des-lignes")
     assert ref_call.params["where"] == f'id_line in ("{LINE_RER}")'
     lines = {line["line_id"] for line in hass.states.get(NEXT).attributes["lines"]}
@@ -409,37 +357,32 @@ async def test_stop_without_lines_follows_seen_lines(
         data={CONF_API_KEY: API_KEY},
         subentries_data=[stop_subentry(stop_lines=[])],
     )
-    servers.messages[LINE_BUS] = general_message(
-        info_message("m1", LINE_BUS, "Bus dévié")
-    )
+    servers.feed = line_disruption(LINE_BUS, title="Bus dévié")
     entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
-    assert {c.params["LineRef"] for c in servers.calls_to("general-message")} == {
-        f"STIF:Line::{LINE_BUS}:",
-        f"STIF:Line::{LINE_TRAM}:",
-    }
+    assert entry.runtime_data.departures.message_lines() == {LINE_BUS, LINE_TRAM}
     assert hass.states.get(MESSAGES).state == "1"
 
 
-async def test_expired_messages_dropped_from_cache(
+async def test_expired_messages_dropped_without_request(
     hass: HomeAssistant,
     servers: FakeServers,
     entry: MockConfigEntry,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    short = info_message("m1", LINE_TRAM, "Incident bref")
-    short["ValidUntilTime"] = iso_in(10)
-    servers.messages[LINE_TRAM] = general_message(short)
+    servers.feed = line_disruption(periods=[bulk_period(-5, 3)])
     entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
     assert hass.states.get(MESSAGES).state == "1"
-    # The refresh fails, so the cache is all there is; it has expired.
-    servers.set("general-message", (500, {}))
-    await _tick(hass, freezer, 15 * 60, entry)
+    # The minute tick re-renders from the cache: the period is over.
+    freezer.tick(timedelta(minutes=4))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
     assert hass.states.get(MESSAGES).state == "0"
     assert hass.states.get(DISRUPTION).state == "off"
+    assert len(servers.calls_to("disruptions_bulk")) == 1
 
 
 async def test_unknown_line_asked_once(
@@ -530,46 +473,6 @@ async def test_auth_failure_starts_reauth(
     assert flows[0]["context"]["source"] == "reauth"
 
 
-async def test_auth_failure_on_messages(
-    hass: HomeAssistant,
-    servers: FakeServers,
-    entry: MockConfigEntry,
-    freezer: FrozenDateTimeFactory,
-) -> None:
-    servers.messages[LINE_TRAM] = general_message(
-        info_message("m1", LINE_TRAM, "Incident")
-    )
-    entry.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(entry.entry_id)
-    await hass.async_block_till_done()
-
-    # PRIM can refuse general-message alone: departures and the last
-    # messages stay, and no reauthentication starts.
-    servers.set("general-message", (401, {}))
-    await _tick(hass, freezer, 301, entry)
-    assert entry.state is ConfigEntryState.LOADED
-    assert not hass.config_entries.flow.async_progress_by_handler(DOMAIN)
-    state = hass.states.get(NEXT)
-    assert state.state != STATE_UNAVAILABLE
-    assert hass.states.get(MESSAGES).state == "1"
-    assert f"{LINE_TRAM}: general-message: HTTP 401" in state.attributes["errors"]
-
-
-async def test_auth_failure_on_navitia_fallback(
-    hass: HomeAssistant, servers: FakeServers, entry: MockConfigEntry
-) -> None:
-    servers.set("general-message", (404, {}))
-    servers.set("line_reports", (403, {}))
-    entry.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(entry.entry_id)
-    await hass.async_block_till_done()
-    assert entry.state is ConfigEntryState.LOADED
-    assert not hass.config_entries.flow.async_progress_by_handler(DOMAIN)
-    errors = hass.states.get(NEXT).attributes["errors"]
-    assert any(e.startswith(f"{LINE_BUS}: v2/navitia") for e in errors)
-    assert all("HTTP 403" in e for e in errors)
-
-
 async def test_setup_retry_when_prim_down(
     hass: HomeAssistant, servers: FakeServers, entry: MockConfigEntry
 ) -> None:
@@ -584,6 +487,7 @@ async def test_entry_without_stop(hass: HomeAssistant, servers: FakeServers) -> 
     entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(entry.entry_id)
     assert entry.state is ConfigEntryState.LOADED
+    # No stop, no line: not even the traffic feed is asked.
     assert not servers.calls
 
 
@@ -599,7 +503,11 @@ async def test_unload_and_remove_stop(
         )
         is None
     )
-    assert not er.async_entries_for_config_entry(er.async_get(hass), loaded.entry_id)
+    assert not [
+        e
+        for e in er.async_entries_for_config_entry(er.async_get(hass), loaded.entry_id)
+        if e.config_subentry_id == subentry_id
+    ]
     assert hass.states.get(NEXT) is None
     assert await hass.config_entries.async_unload(loaded.entry_id)
     assert loaded.state is ConfigEntryState.NOT_LOADED

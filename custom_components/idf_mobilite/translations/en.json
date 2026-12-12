@@ -112,16 +112,23 @@
   "options": {
     "step": {
       "init": {
-        "title": "Polling intervals",
+        "title": "Polling",
         "data": {
           "scan_interval": "Departures",
-          "message_interval": "Traffic messages"
+          "message_interval": "Traffic messages",
+          "adaptive_polling": "Adaptive polling"
         },
         "data_description": {
-          "scan_interval": "Seconds between two departure polls. Each platform costs one PRIM request per poll.",
-          "message_interval": "Seconds between two traffic message polls. One request per followed line."
+          "scan_interval": "Seconds between two polls of a platform whose next departure is near. Each platform costs one PRIM request per poll.",
+          "message_interval": "Seconds between two refreshes of the network-wide traffic feed (one PRIM request shared by every stop, line and API key).",
+          "adaptive_polling": "Poll a platform less often while its next departure is far away (every 5 min beyond 20 min, every 15 min beyond an hour or with no departure)."
         }
       }
+    }
+  },
+  "device": {
+    "prim_api": {
+      "name": "PRIM API"
     }
   },
   "entity": {
@@ -134,11 +141,161 @@
       },
       "traffic_messages": {
         "name": "Traffic messages"
+      },
+      "next_delay": {
+        "name": "Next departure delay"
+      },
+      "next_status": {
+        "name": "Next departure status",
+        "state": {
+          "on_time": "On time",
+          "delayed": "Delayed",
+          "early": "Early",
+          "at_stop": "At stop",
+          "theoretical": "Scheduled time"
+        },
+        "state_attributes": {
+          "cancelled_count": {
+            "name": "Cancelled departures"
+          }
+        }
+      },
+      "traffic_status": {
+        "name": "Traffic status",
+        "state": {
+          "ok": "Normal service",
+          "info": "Information",
+          "warn": "Disrupted",
+          "stop": "Interrupted"
+        },
+        "state_attributes": {
+          "lines": {
+            "name": "Lines"
+          }
+        }
+      },
+      "last_update": {
+        "name": "Last poll",
+        "state_attributes": {
+          "errors": {
+            "name": "Errors"
+          }
+        }
+      },
+      "quota_stop_monitoring": {
+        "name": "Quota left: departures",
+        "unit_of_measurement": "requests",
+        "state_attributes": {
+          "limit_day": {
+            "name": "Daily limit"
+          },
+          "used_today": {
+            "name": "Used today"
+          },
+          "limit_second": {
+            "name": "Limit per second"
+          },
+          "remaining_second": {
+            "name": "Left this second"
+          },
+          "planned_per_day": {
+            "name": "Planned per day"
+          },
+          "stretch": {
+            "name": "Slow-down factor"
+          },
+          "blocked_until": {
+            "name": "Blocked until"
+          },
+          "last_reset": {
+            "name": "Last reset"
+          },
+          "observed_at": {
+            "name": "Observed at"
+          }
+        }
+      },
+      "quota_navitia": {
+        "name": "Quota left: Navitia",
+        "unit_of_measurement": "requests",
+        "state_attributes": {
+          "limit_day": {
+            "name": "Daily limit"
+          },
+          "used_today": {
+            "name": "Used today"
+          },
+          "limit_second": {
+            "name": "Limit per second"
+          },
+          "remaining_second": {
+            "name": "Left this second"
+          },
+          "planned_per_day": {
+            "name": "Planned per day"
+          },
+          "stretch": {
+            "name": "Slow-down factor"
+          },
+          "blocked_until": {
+            "name": "Blocked until"
+          },
+          "last_reset": {
+            "name": "Last reset"
+          },
+          "observed_at": {
+            "name": "Observed at"
+          }
+        }
+      },
+      "quota_disruptions_bulk": {
+        "name": "Quota left: network traffic info",
+        "unit_of_measurement": "requests",
+        "state_attributes": {
+          "limit_day": {
+            "name": "Daily limit"
+          },
+          "used_today": {
+            "name": "Used today"
+          },
+          "limit_second": {
+            "name": "Limit per second"
+          },
+          "remaining_second": {
+            "name": "Left this second"
+          },
+          "planned_per_day": {
+            "name": "Planned per day"
+          },
+          "stretch": {
+            "name": "Slow-down factor"
+          },
+          "blocked_until": {
+            "name": "Blocked until"
+          },
+          "last_reset": {
+            "name": "Last reset"
+          },
+          "observed_at": {
+            "name": "Observed at"
+          }
+        }
       }
     },
     "binary_sensor": {
       "disruption": {
-        "name": "Disruption"
+        "name": "Disruption",
+        "state_attributes": {
+          "categories": {
+            "name": "Categories"
+          },
+          "lines": {
+            "name": "Lines"
+          },
+          "titles": {
+            "name": "Titles"
+          }
+        }
       }
     }
   },
@@ -148,6 +305,16 @@
     },
     "invalid_auth": {
       "message": "PRIM rejects the API key."
+    }
+  },
+  "issues": {
+    "quota_low": {
+      "title": "PRIM quota running low ({api})",
+      "description": "{remaining} of {limit} daily requests left. Polling is slowed down to last until {until}. Lower the number of platforms or lines, or widen the intervals in the options."
+    },
+    "quota_exhausted": {
+      "title": "PRIM quota exhausted ({api})",
+      "description": "PRIM refuses {api} requests until its daily quota is renewed. The integration retries on its own; other data keep updating."
     }
   }
 }

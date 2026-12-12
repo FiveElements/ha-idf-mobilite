@@ -10,10 +10,12 @@ from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.idf_mobilite.config_flow import StopSubentryFlow
 from custom_components.idf_mobilite.const import (
+    CONF_ADAPTIVE_POLLING,
     CONF_LINES,
     CONF_MAX_DEPARTURES,
     CONF_MESSAGE_INTERVAL,
     CONF_MONITORING_REFS,
+    CONF_QUAY_COORDS,
     CONF_SCAN_INTERVAL,
     CONF_STOP_LINES,
     DOMAIN,
@@ -198,12 +200,24 @@ async def test_options(
 ) -> None:
     result = await hass.config_entries.options.async_init(loaded.entry_id)
     result = await hass.config_entries.options.async_configure(
-        result["flow_id"], {CONF_SCAN_INTERVAL: 120.0, CONF_MESSAGE_INTERVAL: 600.0}
+        result["flow_id"],
+        {
+            CONF_SCAN_INTERVAL: 120.0,
+            CONF_MESSAGE_INTERVAL: 600.0,
+            CONF_ADAPTIVE_POLLING: False,
+        },
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     await hass.async_block_till_done()
-    assert loaded.options == {CONF_SCAN_INTERVAL: 120, CONF_MESSAGE_INTERVAL: 600}
-    assert loaded.runtime_data.update_interval.total_seconds() == 120
+    assert loaded.options == {
+        CONF_SCAN_INTERVAL: 120,
+        CONF_MESSAGE_INTERVAL: 600,
+        CONF_ADAPTIVE_POLLING: False,
+    }
+    departures = loaded.runtime_data.departures
+    assert departures.update_interval.total_seconds() == 120
+    assert departures.adaptive is False
+    assert loaded.runtime_data.messages.update_interval.total_seconds() == 600
 
 
 async def _start_stop_flow(hass: HomeAssistant, entry: MockConfigEntry) -> dict:
@@ -240,6 +254,10 @@ async def test_add_stop_by_search(
     assert result["title"] == "Gare Démo RER"
     assert result["data"][CONF_MONITORING_REFS] == ["STIF:StopArea:SP:900010:"]
     assert result["data"][CONF_MAX_DEPARTURES] == 5
+    # Kept for the walking time to come, from the search row.
+    assert result["data"][CONF_QUAY_COORDS] == {
+        "STIF:StopArea:SP:900010:": {"latitude": 0.25, "longitude": 0.5}
+    }
     await hass.async_block_till_done()
     assert len(loaded.subentries) == 2
 

@@ -2,17 +2,19 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Callable, Generator
+from collections.abc import AsyncIterator, Callable, Generator, Sequence
 from dataclasses import dataclass, field
 from datetime import timedelta
 import json
 from typing import Any
 from unittest.mock import patch
 
+from multidict import CIMultiDict
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from yarl import URL
 
+from custom_components.idf_mobilite.api import QuotaTracker
 from custom_components.idf_mobilite.const import (
     CONF_COMMUNE,
     CONF_LINES,
@@ -23,6 +25,7 @@ from custom_components.idf_mobilite.const import (
     DOMAIN,
     SUBENTRY_STOP,
 )
+from custom_components.idf_mobilite.parser import PARIS
 from homeassistant.config_entries import ConfigSubentryData
 from homeassistant.const import CONF_API_KEY
 from homeassistant.core import HomeAssistant
@@ -83,6 +86,9 @@ STOP_ROWS: list[dict[str, Any]] = [
         "stop_name": "Gare Démo",
         "nom_commune": "Paris",
         "mode": "Tramway",
+        # Out of range: never stored.
+        "stop_lat": "123.0",
+        "stop_lon": "0.5",
     },
     {
         "id": f"IDFM:{LINE_BUS}",
@@ -99,6 +105,8 @@ STOP_ROWS: list[dict[str, Any]] = [
         "stop_name": "Gare Démo RER",
         "nom_commune": "Paris",
         "mode": "RapidTransit",
+        # Synthetic coordinates, nowhere near anyone.
+        "pointgeo": {"lat": 0.25, "lon": 0.5},
     },
 ]
 
@@ -171,6 +179,106 @@ def info_message(
     }
 
 
+# Synthetic disruption ids.
+BULK_ID_LINE = "00000000-0000-4000-8000-000000000001"
+BULK_ID_STOP = "00000000-0000-4000-8000-000000000002"
+
+
+def navitia_in(minutes: float) -> str:
+    """Return a Navitia time (Paris, no offset) this many minutes from now."""
+    when = dt_util.utcnow() + timedelta(minutes=minutes)
+    return when.astimezone(PARIS).strftime("%Y%m%dT%H%M%S")
+
+
+def bulk_period(
+    begin_in: float | None = -60, end_in: float | None = 120
+) -> dict[str, str]:
+    """Return an application period relative to now, in minutes."""
+    period: dict[str, str] = {}
+    if begin_in is not None:
+        period["begin"] = navitia_in(begin_in)
+    if end_in is not None:
+        period["end"] = navitia_in(end_in)
+    return period
+
+
+def bulk_disruption(
+    identifier: str,
+    *,
+    severity: str = "PERTURBEE",
+    cause: str = "PERTURBATION",
+    title: str = "Trafic perturbé",
+    message: str = "<p>Trafic perturbé entre Gare Démo et Porte Démo.</p>",
+    periods: list[dict[str, str]] | None = None,
+    sections: list[dict[str, Any]] | None = None,
+    **extra: Any,
+) -> dict[str, Any]:
+    """Return one disruption of the network-wide feed."""
+    return {
+        "id": identifier,
+        "applicationPeriods": [bulk_period()] if periods is None else periods,
+        "lastUpdate": navitia_in(-30),
+        "cause": cause,
+        "severity": severity,
+        "title": title,
+        "message": message,
+        **({"impactedSections": sections} if sections else {}),
+        **extra,
+    }
+
+
+def bulk_line(
+    line_id: str, *objects: tuple[str, str, list[str]], mode: str = "Tramway"
+) -> dict[str, Any]:
+    """Return a line of the feed with its impacted objects (type, id, ids)."""
+    return {
+        "id": f"line:IDFM:{line_id}",
+        "name": line_id,
+        "shortName": line_id,
+        "mode": mode,
+        "networkId": "network:IDFM:Demo",
+        "impactedObjects": [
+            {"type": kind, "id": object_id, "name": "Démo", "disruptionIds": ids}
+            for kind, object_id, ids in objects
+        ],
+    }
+
+
+def bulk(
+    *,
+    disruptions: Sequence[dict[str, Any]] = (),
+    lines: Sequence[dict[str, Any]] = (),
+) -> dict[str, Any]:
+    """Wrap disruptions and lines into a disruptions_bulk answer."""
+    return {
+        "disruptions": list(disruptions),
+        "lines": list(lines),
+        "lastUpdatedDate": dt_util.utcnow().isoformat().replace("+00:00", "Z"),
+    }
+
+
+def line_disruption(
+    line_id: str = LINE_TRAM, identifier: str = BULK_ID_LINE, **fields: Any
+) -> dict[str, Any]:
+    """Return a feed with one disruption on a whole line."""
+    return bulk(
+        disruptions=[bulk_disruption(identifier, **fields)],
+        lines=[bulk_line(line_id, ("line", f"line:IDFM:{line_id}", [identifier]))],
+    )
+
+
+# Quota headers of every fake PRIM answer; the cookie proves that nothing
+# but the quota headers is ever kept.
+DEFAULT_QUOTA_HEADERS: dict[str, str] = {
+    "x-ratelimit-limit-day": "100000",
+    "x-ratelimit-remaining-day": "99000",
+    "x-ratelimit-limit-second": "100",
+    "x-ratelimit-remaining-second": "99",
+    "ratelimit-reset": "1",
+    "set-cookie": "secret=1",
+}
+
+
 @dataclass
 class Call:
     """A request received by the fake servers."""
@@ -180,7 +288,8 @@ class Call:
     headers: dict[str, str]
 
 
-type Answer = tuple[int, Any] | Exception | Callable[[Call], tuple[int, Any]]
+type Reply = tuple[int, Any] | tuple[int, Any, dict[str, str]]
+type Answer = Reply | Exception | Callable[[Call], Reply]
 
 
 @dataclass
@@ -188,10 +297,14 @@ class FakeServers:
     """In-memory PRIM and IDFM open data."""
 
     api_key: str = API_KEY
+    # Other keys PRIM accepts, for tests with several entries.
+    other_keys: set[str] = field(default_factory=set)
     departures: dict[str, Callable[[], dict[str, Any]]] = field(default_factory=dict)
     messages: dict[str, dict[str, Any]] = field(default_factory=dict)
     overrides: dict[str, Answer] = field(default_factory=dict)
     calls: list[Call] = field(default_factory=list)
+    feed: dict[str, Any] = field(default_factory=bulk)
+    quota_headers: dict[str, dict[str, str]] = field(default_factory=dict)
 
     def set(self, resource: str, answer: Answer) -> None:
         """Override a resource, named by the last part of its path."""
@@ -201,13 +314,23 @@ class FakeServers:
         """Return the calls made to a resource."""
         return [c for c in self.calls if resource in c.url.path]
 
-    def handle(self, call: Call) -> tuple[int, Any]:
+    def headers_for(self, call: Call) -> dict[str, str]:
+        """Return the quota headers of an answer from PRIM."""
+        if call.url.host != "prim.iledefrance-mobilites.fr":
+            return {}
+        resource = next(
+            (name for name in self.quota_headers if name in call.url.path), None
+        )
+        return {**DEFAULT_QUOTA_HEADERS, **self.quota_headers.get(resource or "", {})}
+
+    def handle(self, call: Call) -> Reply:
         """Answer one request."""
         path = call.url.path
         resource = next(
             (
                 name
                 for name in (
+                    "disruptions_bulk",
                     "stop-monitoring",
                     "general-message",
                     "line_reports",
@@ -221,7 +344,7 @@ class FakeServers:
         if resource is None:
             return 404, None
         if call.url.host == "prim.iledefrance-mobilites.fr" and (
-            call.headers.get("apikey") != self.api_key
+            call.headers.get("apikey") not in {self.api_key, *self.other_keys}
         ):
             return 401, {"message": "Invalid key"}
         override = self.overrides.get(resource)
@@ -239,19 +362,39 @@ class FakeServers:
             return 200, self.messages.get(line_id, general_message())
         if resource == "line_reports":
             return 200, {"disruptions": []}
+        if resource == "disruptions_bulk":
+            return 200, self.feed
         if resource == "arrets-lignes":
             return 200, {"results": STOP_ROWS}
         wanted = call.params["where"]
         return 200, {"results": [row for lid, row in LINES.items() if lid in wanted]}
 
 
+class FakeContent:
+    """Stand-in for aiohttp's StreamReader."""
+
+    def __init__(self, raw: bytes) -> None:
+        """Hold the encoded body."""
+        self._raw = raw
+
+    async def iter_chunked(self, size: int) -> AsyncIterator[bytes]:
+        """Yield the body in chunks."""
+        for start in range(0, len(self._raw), size):
+            yield self._raw[start : start + size]
+
+
 class FakeResponse:
     """Stand-in for aiohttp's ClientResponse."""
 
-    def __init__(self, status: int, body: Any) -> None:
+    def __init__(
+        self, status: int, body: Any, headers: dict[str, str] | None = None
+    ) -> None:
         """Encode the body like a server would."""
         self.status = status
         self._raw = body if isinstance(body, str) else json.dumps(body)
+        self.headers = CIMultiDict(headers or {})
+        self.content = FakeContent(self._raw.encode())
+        self.content_length: int | None = None
 
     async def json(self, content_type: str | None = None) -> Any:
         """Decode the body."""
@@ -287,12 +430,34 @@ class FakeSession:
         """Answer one GET."""
         call = Call(URL(url), dict(params or {}), dict(headers or {}))
         self.servers.calls.append(call)
-        return FakeResponse(*self.servers.handle(call))
+        reply = self.servers.handle(call)
+        quota = self.servers.headers_for(call)
+        if len(reply) == 3:
+            return FakeResponse(reply[0], reply[1], {**quota, **reply[2]})
+        return FakeResponse(reply[0], reply[1], quota)
 
 
 @pytest.fixture(autouse=True)
 def auto_enable_custom_integrations(enable_custom_integrations: Any) -> None:
     """Make the custom component loadable in every test."""
+
+
+async def no_sleep(seconds: float) -> None:
+    """Return at once: the token bucket credits the time anyway.
+
+    freezegun freezes the event loop clock too, so a real asyncio.sleep in
+    a test with the freezer would never return.
+    """
+
+
+@pytest.fixture(autouse=True)
+def instant_quota() -> Generator[None]:
+    """Give every entry a quota tracker that never really sleeps."""
+    with patch(
+        "custom_components.idf_mobilite.QuotaTracker",
+        lambda: QuotaTracker(sleep=no_sleep),
+    ):
+        yield
 
 
 @pytest.fixture
