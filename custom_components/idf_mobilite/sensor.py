@@ -56,10 +56,11 @@ class NextDepartureSensor(IdfMobiliteEntity, SensorEntity):
     """
 
     _attr_device_class = SensorDeviceClass.TIMESTAMP
-    # The board changes every minute; recording it would bloat the database
+    # The board changes every minute; recording it, or the time of the poll
+    # that produced it, would add a row of attributes per stop and per poll
     # with nothing anyone charts.
     _unrecorded_attributes = frozenset(
-        {"departures", "messages", "lines", "monitoring_refs", "errors"}
+        {"departures", "messages", "lines", "monitoring_refs", "errors", "last_update"}
     )
 
     @property
