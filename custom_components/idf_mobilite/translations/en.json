@@ -103,7 +103,7 @@
         "cannot_connect": "Cannot reach IDFM open data."
       },
       "abort": {
-        "already_configured": "This stop is already monitored.",
+        "already_configured": "This stop, or one of its quays, is already monitored.",
         "reconfigure_successful": "Stop updated.",
         "unknown": "Search expired, start again."
       }

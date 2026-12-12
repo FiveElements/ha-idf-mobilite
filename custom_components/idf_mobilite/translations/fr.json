@@ -103,7 +103,7 @@
         "cannot_connect": "Open data IDFM injoignable."
       },
       "abort": {
-        "already_configured": "Cet arrêt est déjà surveillé.",
+        "already_configured": "Cet arrêt, ou l'un de ses quais, est déjà surveillé.",
         "reconfigure_successful": "Arrêt mis à jour.",
         "unknown": "Recherche expirée, recommencez."
       }
