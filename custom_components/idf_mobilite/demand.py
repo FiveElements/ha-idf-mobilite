@@ -164,6 +164,21 @@ class DemandTracker:
             return
         ir.async_delete_issue(self.hass, DOMAIN, self.issue_id)
 
+    @callback
+    def async_entities_ready(self) -> None:
+        """Look for automations again once the entities are registered.
+
+        The first plan runs before the platforms: no entity of the entry
+        existed to be found in an automation, and the answer is cached.
+        """
+        self._automation_checked = None
+        if self._automation_floor(dt_util.utcnow()):
+            self.entry.async_create_background_task(
+                self.hass,
+                self.coordinator.async_replan(),
+                "idf_mobilite automation floor",
+            )
+
     @property
     def issue_id(self) -> str:
         """Return the id of the migration issue of the entry."""

@@ -557,10 +557,11 @@ class DeparturesCoordinator(DataUpdateCoordinator[dict[str, StopData]]):
         marked = self.collector.mark_due(
             sorted(set(refs)), now, cooldown=self.collector.cooldown()
         )
-        if self.explicit_listener is not None:
-            self.explicit_listener(subentry_ids, now)
+        # Counted first: the listener checks the passive usage (migration).
         if self.collector.passive:
             self.collector.note_passive_request(dt_util.now().date(), len(marked))
+        if self.explicit_listener is not None:
+            self.explicit_listener(subentry_ids, now)
         if marked or not self.collector.passive:
             await DataUpdateCoordinator.async_request_refresh(self)
 

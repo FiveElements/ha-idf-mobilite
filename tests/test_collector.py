@@ -351,7 +351,7 @@ def test_degradation_ladder() -> None:
         "warm": _sig(configured=True, presence=1),
         "cold": _sig(configured=True, presence=0),
     }
-    useful = {sid: {ref: timedelta(minutes=5)} for sid, ref in zip(signals, Q[:3])}
+    useful = {sid: {ref: timedelta(minutes=5)} for sid, ref in zip(signals, Q[:3], strict=False)}
     _poll_all(c, NOW, c.plan(NOW, signals, useful))
     for quay in c.quays().values():
         quay.polls = 5

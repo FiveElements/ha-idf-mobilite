@@ -174,6 +174,9 @@ async def test_update_entity_polls_every_quay(
     await _setup(hass, entry)
     for _ in range(3):
         await _advance(hass, freezer, 61)
+    # Past the cooldown of an explicit request, whatever the jitter of the
+    # last poll: no timer fires in between.
+    freezer.tick(timedelta(seconds=25))
     count = _calls(servers, QUAY_B)
     await hass.services.async_call(
         "homeassistant", "update_entity", {"entity_id": NEXT}, blocking=True

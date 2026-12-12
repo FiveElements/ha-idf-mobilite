@@ -414,10 +414,15 @@ class Counters:
         if self.day != day:
             # At midnight the day starts from the totals so far; at a start
             # (no day yet) from the tracker's zero.
-            self._start = dict(totals) if self.day is not None else {}
+            # The polls of the first plan, counted before the first roll,
+            # belong to the day that starts.
+            if self.day is not None:
+                self._start = dict(totals)
+                self.by_reason = {}
+                self.baseline = 0.0
+            else:
+                self._start = {}
             self.day = day
-            self.by_reason = {}
-            self.baseline = 0.0
             self.made = {}
         for api, total in totals.items():
             # A count restored from the store goes on from the tracker's zero.

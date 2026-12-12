@@ -71,6 +71,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: IdfMobiliteConfigEntry) 
     entry.runtime_data = runtime
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    # The entities exist now: an automation reading them can raise a stop.
+    runtime.demand.async_entities_ready()
     entry.async_on_unload(entry.add_update_listener(_async_reload_entry))
     return True
 
