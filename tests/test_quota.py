@@ -146,7 +146,12 @@ async def test_diagnostics_include_quota_without_secrets(
         data={CONF_API_KEY: API_KEY},
         subentries_data=[
             stop_subentry(
-                **{CONF_QUAY_COORDS: {QUAY_A: {"latitude": 0.25, "longitude": 0.5}}}
+                # Digits no timestamp nor rate can contain by chance.
+                **{
+                    CONF_QUAY_COORDS: {
+                        QUAY_A: {"latitude": 0.123457, "longitude": 0.654321}
+                    }
+                }
             )
         ],
     )
@@ -157,7 +162,8 @@ async def test_diagnostics_include_quota_without_secrets(
     text = json.dumps(diag, default=str)
     assert API_KEY not in text
     assert "secret" not in text
-    assert "0.25" not in text
+    assert "0.123457" not in text
+    assert "0.654321" not in text
     [subentry] = diag["entry"]["subentries"]
     assert subentry["data"][CONF_QUAY_COORDS] == "**REDACTED**"
     assert all(stop[CONF_QUAY_COORDS] == "**REDACTED**" for stop in diag["stops"])

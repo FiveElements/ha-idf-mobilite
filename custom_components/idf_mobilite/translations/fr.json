@@ -438,7 +438,9 @@
               "switch": "Interrogation coupée",
               "idle": "Veille (personne n'est là)",
               "quota": "Quota PRIM tendu",
-              "manual": "Interrogation périodique désactivée"
+              "manual": "Interrogation périodique désactivée",
+              "sync": "Synchronisation active",
+              "sync_off": "Synchronisation désactivée"
             }
           },
           "interval": {
@@ -469,6 +471,9 @@
       "requests_saved_today": {
         "name": "Requêtes économisées aujourd'hui",
         "unit_of_measurement": "requêtes"
+      },
+      "sync_until": {
+        "name": "Fin de synchronisation"
       }
     },
     "binary_sensor": {
@@ -511,6 +516,26 @@
       "polling": {
         "name": "Interrogation"
       }
+    },
+    "select": {
+      "sync_mode": {
+        "name": "Synchronisation",
+        "state": {
+          "off": "Désactivée",
+          "on": "Permanente",
+          "timed": "Pour une durée"
+        }
+      }
+    },
+    "number": {
+      "sync_duration": {
+        "name": "Durée de synchronisation"
+      }
+    },
+    "button": {
+      "sync_activate": {
+        "name": "Activer la synchronisation"
+      }
     }
   },
   "services": {
@@ -542,11 +567,11 @@
     },
     "refresh": {
       "name": "Actualiser",
-      "description": "Relève tout de suite les départs (et, au choix, les messages trafic). Refusé moins de 20 s après un relevé ou quand PRIM demande d'attendre.",
+      "description": "Relève les départs maintenant (et, au choix, les messages trafic). Refusé moins de 20 s après un relevé, quand PRIM demande d'attendre ou quand la synchronisation est désactivée ; échoue si PRIM ne répond pas.",
       "fields": {
         "config_entry_id": {
           "name": "Clé API",
-          "description": "Entrée à actualiser ; vide pour toutes."
+          "description": "Entrée à actualiser ; vide pour toutes. Exclusif avec Arrêts."
         },
         "include_messages": {
           "name": "Messages trafic aussi",
@@ -554,13 +579,13 @@
         },
         "device_id": {
           "name": "Arrêts",
-          "description": "Seulement ces arrêts (qui passent « chauds » quelques minutes). Vide : tous les arrêts de l'entrée."
+          "description": "Seulement ces arrêts (qui deviennent « chauds » quelques minutes). Vide : tous les arrêts de l'entrée. Exclusif avec Clé API."
         }
       }
     },
     "watch": {
       "name": "Surveiller un arrêt",
-      "description": "Actualise souvent les arrêts choisis pendant la durée donnée (par exemple au début d'un trajet). 0 annule.",
+      "description": "Relève souvent les arrêts choisis pendant la durée donnée (par exemple au début d'un trajet). Si la synchronisation est désactivée, elle est activée pour cette durée. Interrogation périodique désactivée : un seul relevé. 0 annule.",
       "fields": {
         "device_id": {
           "name": "Arrêts",
@@ -579,6 +604,46 @@
         "device_id": {
           "name": "Arrêts",
           "description": "Vide : tous les arrêts."
+        }
+      }
+    },
+    "activate": {
+      "name": "Activer la synchronisation",
+      "description": "Active la synchronisation d'une clé API : pour de bon (sans durée ni fin), pour une durée ou jusqu'à une heure, puis elle se désactive seule.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Clé API",
+          "description": "Entrée à activer ; vide pour toutes. Exclusif avec Appareils."
+        },
+        "device_id": {
+          "name": "Appareils",
+          "description": "Arrêts (leur clé est activée et ils sont surveillés jusqu'à la même fin) ou appareil « API PRIM ». Exclusif avec Clé API."
+        },
+        "duration": {
+          "name": "Durée",
+          "description": "Minutes de synchronisation, de 1 à 1440. Exclusif avec Jusqu’à."
+        },
+        "until": {
+          "name": "Jusqu'à",
+          "description": "Heure de fin (09:00) ou date et heure ISO, dans les 24 h. Une heure passée est refusée. Exclusif avec Durée."
+        },
+        "extend": {
+          "name": "Prolonger seulement",
+          "description": "Activé : ne raccourcit jamais une fin plus lointaine et ne remplace pas une synchronisation permanente. Désactivé : remplace l'état actuel."
+        }
+      }
+    },
+    "deactivate": {
+      "name": "Désactiver la synchronisation",
+      "description": "Désactive la synchronisation d'une clé API : plus aucune requête PRIM ni données ouvertes jusqu'à la prochaine activation.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Clé API",
+          "description": "Entrée à désactiver ; vide pour toutes. Exclusif avec Appareils."
+        },
+        "device_id": {
+          "name": "Appareils",
+          "description": "Arrêts ou appareil « API PRIM » dont la clé est désactivée. Exclusif avec Clé API."
         }
       }
     }
@@ -604,6 +669,21 @@
     },
     "refresh_too_soon": {
       "message": "Dernier relevé il y a moins de {seconds} s : réessayez plus tard."
+    },
+    "sync_disabled": {
+      "message": "La synchronisation de cette clé est désactivée : activez-la (idf_mobilite.activate, ou la sélection « Synchronisation ») avant d'actualiser."
+    },
+    "sync_until_past": {
+      "message": "L'heure de fin {until} est déjà passée."
+    },
+    "sync_until_invalid": {
+      "message": "Heure de fin illisible : {until}. Attendu : 09:00, 09:00:00 ou une date et heure ISO."
+    },
+    "sync_until_too_far": {
+      "message": "La synchronisation ne peut pas durer plus de {hours} h : utilisez une activation permanente."
+    },
+    "refresh_failed": {
+      "message": "L'actualisation a échoué : {error}"
     }
   },
   "issues": {
@@ -620,8 +700,20 @@
       "fix_flow": {
         "step": {
           "init": {
+            "title": "Sortir de l'interrogation désactivée",
+            "description": "L'interrogation périodique est désactivée et une automatisation actualise les arrêts (environ {observed} relevés par jour). Deux solutions : la synchronisation situationnelle (rien n'est relevé tant qu'elle n'est pas activée, pour de bon ou pour une durée) ou la collecte intelligente (relevés fréquents pendant vos trajets, espacés le reste du temps).",
+            "menu_options": {
+              "sync": "Synchronisation situationnelle (recommandé pour un usage ponctuel)",
+              "smart": "Collecte intelligente"
+            }
+          },
+          "sync": {
+            "title": "Passer à la synchronisation situationnelle",
+            "description": "La synchronisation est d'abord désactivée : aucune requête au redémarrage. Activez-la ensuite avec le bouton « Activer la synchronisation » de l'appareil API PRIM, l'action idf_mobilite.activate ou le blueprint « Synchro trajet ». Après validation, désactivez vous-même votre automatisation d'actualisation."
+          },
+          "smart": {
             "title": "Passer à la collecte intelligente",
-            "description": "L'interrogation périodique est désactivée et une automatisation actualise les arrêts (environ {observed} requêtes par jour). La collecte intelligente relève souvent pendant vos trajets et espace le reste du temps. Après validation, désactivez vous-même votre automatisation : tant qu'elle tourne, chacun de ses appels n'actualise plus que l'arrêt qu'elle vise.",
+            "description": "L'interrogation périodique est désactivée et une automatisation actualise les arrêts. La collecte intelligente relève souvent pendant vos trajets et espace le reste du temps. Après validation, désactivez vous-même votre automatisation : tant qu'elle tourne, chacun de ses appels n'actualise plus que l'arrêt qu'elle vise.",
             "data": {
               "collection_mode": "Collecte",
               "default_presence_zone": "Zone de présence par défaut"

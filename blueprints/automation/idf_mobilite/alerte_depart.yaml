@@ -5,7 +5,10 @@ blueprint:
     Mobilités, d'après le temps de marche calculé par l'intégration
     (événements leave_soon et time_to_leave de l'arrêt). Le message donne la
     ligne, la destination, l'heure du passage et le temps de marche.
-    L'arrêt doit avoir le trajet à pied activé.
+    L'arrêt doit avoir le trajet à pied activé, et sa clé API doit être
+    synchronisée (synchronisation permanente, ou activée pour la durée du
+    trajet, par exemple avec le blueprint « Synchro trajet ») : synchronisation
+    désactivée, l'intégration ne relève rien et n'envoie aucun événement.
   domain: automation
   source_url: https://github.com/FiveElements/ha-idf-mobilite/blob/main/blueprints/automation/idf_mobilite/alerte_depart.yaml
   homeassistant:
@@ -131,9 +134,15 @@ conditions:
   - condition: time
     weekday: !input days
   # Without advance, the alert waits for time_to_leave; with one, it starts
-  # from leave_soon and waits for the right minute.
+  # from leave_soon and waits for the right minute, or takes a time_to_leave
+  # that came without a leave_soon (a departure first seen at its leaving
+  # time): never two alerts for one departure.
   - condition: template
-    value_template: "{{ (advance | int(0) == 0) == (trigger.id == 'now') }}"
+    value_template: >-
+      {{ (trigger.id == 'soon' and advance | int(0) > 0)
+         or (trigger.id == 'now'
+             and (advance | int(0) == 0
+                  or not (departure.warned | default(true)))) }}
   - condition: template
     value_template: >-
       {{ line == ''
@@ -155,7 +164,7 @@ actions:
       message: >-
         {{ departure.line }} vers {{ departure.destination }} à
         {{ departure.departure_time }} : {{ departure.walk_time }} min à pied,
-        {{ 'partez maintenant' if advance | int(0) == 0
+        {{ 'partez maintenant' if advance | int(0) == 0 or trigger.id == 'now'
            else 'partez dans ' ~ (advance | int(0)) ~ ' min' }}.
   - if:
       - condition: template

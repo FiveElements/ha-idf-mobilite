@@ -26,8 +26,13 @@ EVENT_TYPES: Final = [
 # Departures further away are not followed: a delay announced two hours
 # ahead says little.
 HORIZON: Final = timedelta(minutes=60)
-# What is remembered of a departure is dropped this long after its time.
+# What is remembered of a departure is dropped this long after its latest
+# known time (aimed or expected, whichever is later).
 FORGET_AFTER: Final = timedelta(hours=1)
+# A departure from a poll older than this fires nothing: after the sync
+# stops, or a quay that keeps failing, the cache holds times nobody checks
+# any more (a cancellation would go unseen).
+STALE_AFTER: Final = timedelta(minutes=5)
 TITLE_LENGTH: Final = 120
 
 type Event = tuple[str, dict[str, Any]]
@@ -60,6 +65,18 @@ def _delay(dep: Mapping[str, Any]) -> int | None:
     if dep.get("realtime") is False or isinstance(delay, bool):
         return None
     return delay if isinstance(delay, int) else None
+
+
+def _latest(dep: Mapping[str, Any]) -> datetime | None:
+    """Return the later of the aimed and expected times of a departure."""
+    times = [t for t in (_when(dep.get("aimed")), _when(dep.get("expected"))) if t]
+    return max(times, default=None)
+
+
+def _stale(dep: Mapping[str, Any], now: datetime) -> bool:
+    """Return True when a departure comes from a poll too old to act on."""
+    observed = _when(dep.get("observed_at"))
+    return observed is not None and now - observed > STALE_AFTER
 
 
 def _departure_data(dep: Mapping[str, Any]) -> dict[str, Any]:
@@ -133,13 +150,20 @@ class EventDetector:
         leave, leaves: the departures one can walk to, each with leave_in
         and warn_before. Every one gets its own leave_soon and
         time_to_leave: an alert filtered on a line must fire even when
-        another line leaves first.
+        another line leaves first. A target with late set lost its leaving
+        time (the departure came earlier): it only gets the time_to_leave
+        owed after a leave_soon.
+
+        The first evaluation does not look at the leaving times: marking
+        them fired there would silence the alert of a bus to take now,
+        right after a restart or the sync turned on.
         """
         events: list[Event] = []
         self._compare_messages(messages, events, messages_failed=messages_failed)
         self._compare_departures(departures, now, events)
-        for target in [*leaves, *([leave] if leave is not None else [])]:
-            self._check_leave(target, now, events)
+        if self._ready:
+            for target in [*leaves, *([leave] if leave is not None else [])]:
+                self._check_leave(target, now, events)
         self._forget(now)
         first = not self._ready
         self._ready = True
@@ -183,11 +207,14 @@ class EventDetector:
     def _seen(self, dep: Mapping[str, Any]) -> _Seen:
         """Return what was announced about a departure."""
         key = departure_key(dep)
+        latest = _latest(dep)
         seen = self._departures.get(key)
         if seen is None:
-            seen = self._departures[key] = _Seen(
-                when=_when(dep.get("aimed")) or _when(dep.get("expected"))
-            )
+            seen = self._departures[key] = _Seen(when=latest)
+        elif latest is not None and (seen.when is None or latest > seen.when):
+            # A departure an hour late is still on the board: forgetting it
+            # at its timetable time would fire its events again every minute.
+            seen.when = latest
         return seen
 
     def _compare_departures(
@@ -203,7 +230,7 @@ class EventDetector:
         """
         for dep in departures:
             when = _when(dep.get("expected")) or _when(dep.get("aimed"))
-            if when is None or when > now + HORIZON:
+            if when is None or when > now + HORIZON or _stale(dep, now):
                 continue
             seen = self._seen(dep)
             if dep.get("status") == "cancelled":
@@ -235,7 +262,16 @@ class EventDetector:
         warn_before = leave.get("warn_before")
         if not isinstance(minutes, int) or not isinstance(warn_before, int):
             return
+        if _stale(leave, now):
+            return
         seen = self._seen(leave)
+        late = leave.get("late") is True
+        if late:
+            # Announced earlier than at its leave_soon: its leaving time
+            # went by between two polls. The alert is owed, at once.
+            if "leave_soon" not in seen.fired or "time_to_leave" in seen.fired:
+                return
+            minutes = 0
         if minutes == 0:
             kind = "time_to_leave"
         elif minutes <= warn_before:
@@ -244,6 +280,10 @@ class EventDetector:
             return
         if kind in seen.fired:
             return
+        # warned: a leave_soon came first. An alert set to warn ahead of
+        # time takes a time_to_leave that came without one (a departure
+        # first seen at its leaving time).
+        warned = "leave_soon" in seen.fired
         # A departure first seen at leave time gets its time_to_leave, but
         # never a late leave_soon after it.
         seen.fired.update({"leave_soon", kind})
@@ -257,12 +297,18 @@ class EventDetector:
                     "leave_at": leave.get("leave_at"),
                     "leave_in": minutes,
                     "walk_time": leave.get("walk_time"),
+                    "late": late,
+                    "warned": warned,
                 },
             )
         )
 
     def _forget(self, now: datetime) -> None:
-        """Drop the departures long gone: the memory stays bounded."""
+        """Drop the departures long gone: the memory stays bounded.
+
+        when follows the latest time announced, so a departure still on the
+        board, however late, is never forgotten.
+        """
         for key, seen in list(self._departures.items()):
             if seen.when is None or seen.when < now - FORGET_AFTER:
                 del self._departures[key]

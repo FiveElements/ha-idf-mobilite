@@ -145,7 +145,7 @@
       ]
     },
     "interest_reason": {
-      "description": "Why the stop has its level: explicit, watch, window, habit, presence, automation, default, none, switch, idle, quota, manual. An open list: a card must accept an unknown value.",
+      "description": "Why the stop has its level: explicit, watch, window, habit, presence, automation, default, none, switch, idle, quota, manual, sync (timed sync), sync_off (sync off). An open list: a card must accept an unknown value.",
       "type": [
         "string",
         "null"
@@ -176,6 +176,23 @@
         "null"
       ],
       "minimum": 0
+    },
+    "sync_mode": {
+      "description": "v0.5.0. Situational sync of the stop's API key: off (no request at all, the board drains from the cache), on (smart collection), timed (on until sync_until, then off). A closed list. Always published by v0.5.0 and later; absent before.",
+      "type": "string",
+      "enum": [
+        "off",
+        "on",
+        "timed"
+      ]
+    },
+    "sync_until": {
+      "description": "v0.5.0. End of a timed sync (ISO 8601 with its offset, UTC); null unless sync_mode is timed.",
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "date-time"
     }
   },
   "$defs": {
@@ -765,10 +782,12 @@
         "source": "estimate"
       },
       "interest": "hot",
-      "interest_reason": "window",
+      "interest_reason": "sync",
       "poll_interval": 60,
       "freshness": "fresh",
-      "data_age": 25
+      "data_age": 25,
+      "sync_mode": "timed",
+      "sync_until": "2026-12-12T09:00:00+00:00"
     }
   ]
 }

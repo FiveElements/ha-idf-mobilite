@@ -127,6 +127,9 @@ class Reason(StrEnum):
     IDLE = "idle"
     QUOTA = "quota"
     MANUAL = "manual"
+    # Situational sync (sync.py): on for a while, or off for the whole entry.
+    SYNC = "sync"
+    SYNC_OFF = "sync_off"
 
 
 class Mode(StrEnum):
@@ -231,6 +234,8 @@ class StopSignals:
     margin: timedelta = timedelta()
     warn_before: timedelta = timedelta()
     leave_at: datetime | None = None
+    # Situational sync on until then (timed mode of the entry).
+    sync_until: datetime | None = None
 
     @property
     def reach(self) -> timedelta:
@@ -256,6 +261,9 @@ def decide_interest(
     """Return the level of a stop and why: the first rule that applies."""
     if sig.gate != "open":
         return Interest.SUSPENDED, Reason.SWITCH
+    # Timed sync: the user said the trip is on, whatever the habits say.
+    if sig.sync_until is not None and sig.sync_until > now:
+        return Interest.HOT, Reason.SYNC
     if (
         sig.explicit_at is not None
         and now - sig.explicit_at <= profile.explicit_hot_for
@@ -395,6 +403,8 @@ class Outcome:
     empty: bool = False
     error: str | None = None  # not_found, rate_limited, auth, other
     retry_at: datetime | None = None
+    # False when the client refused it locally (API blocked): it cost nothing.
+    sent: bool = True
 
 
 @dataclass(slots=True)
@@ -514,6 +524,11 @@ class Collector:
         self.degradation = 0
         self.counters = Counters()
         self._last_plan: datetime | None = None
+        self._last_baseline: datetime | None = None
+        # Situational sync of the entry (sync.py): off polls nothing at all,
+        # forced quays included; sync_until keeps every open stop hot.
+        self.sync_off = False
+        self.sync_until: datetime | None = None
         # Effective profile after degradation (the base one at step 0).
         self._effective = self.profile
         # Last resort (step 5): every interval stretched by what is left.
@@ -634,6 +649,11 @@ class Collector:
         decisions: dict[str, StopDecision] = {}
         for sid in self._stops:
             sig = self._signals.get(sid, StopSignals())
+            if self.sync_off:
+                decisions[sid] = StopDecision(Interest.SUSPENDED, Reason.SYNC_OFF, None)
+                continue
+            if self.sync_until is not None and sig.sync_until is None:
+                sig = replace(sig, sync_until=self.sync_until)
             if self.passive:
                 level, reason = (
                     (Interest.SUSPENDED, Reason.SWITCH)
@@ -726,15 +746,18 @@ class Collector:
         """
         self._signals = dict(signals)
         self._levels(first_useful, stretch, now)
-        if not self.passive:
-            self._baseline(now)
+        # Passive too: on request only is the mode that saves the most.
+        self.accrue_baseline(now)
         self._last_plan = now
 
         due: list[tuple[datetime, int, QuayState, Reason]] = []
         for quay in self._quays.values():
             level, stops = self._quay_level(quay.ref)
             if quay.forced is not None:
-                if stops or self.passive or quay.forced is Reason.EXPLICIT:
+                # A request never overrides a switch turned off, nor the
+                # sync turned off: "off" means no request at all. It does
+                # wake a stop asleep (idle) or held back by the quota.
+                if not self.sync_off and self._gate_open(quay.ref):
                     due.append((now, 0, quay, quay.forced))
                 quay.forced = None
                 continue
@@ -743,6 +766,11 @@ class Collector:
             if quay.not_found_until is not None and now < quay.not_found_until:
                 continue
             if self.passive:
+                if quay.fetched is not None:
+                    # A board restored from the store (less than 30 min
+                    # old): a restart or a reload costs no request.
+                    quay.next_due = now
+                    continue
                 # Never polled yet (first refresh): due now.
                 due.append((now, 0, quay, Reason.MANUAL))
                 continue
@@ -787,6 +815,13 @@ class Collector:
         self.decisions = self._decide(now)
         if not self.passive:
             self._degrade(first_useful, stretch, now)
+
+    def _gate_open(self, ref: str) -> bool:
+        """Return True when a stop following a quay has its switch on."""
+        return any(
+            self._signals.get(sid, StopSignals()).gate == "open"
+            for sid in self._stops_of(ref)
+        )
 
     def _best_reason(self, stops: Sequence[str]) -> Reason:
         """Return the reason of the highest stop among some."""
@@ -845,11 +880,17 @@ class Collector:
             return float(self.profile.message_factors[2])
         return None
 
-    def _baseline(self, now: datetime) -> None:
-        """Count what a fixed poll at the scan interval would have made."""
-        if self._last_plan is None or now <= self._last_plan:
+    def accrue_baseline(self, now: datetime) -> None:
+        """Count what a fixed poll at the scan interval would have made.
+
+        Called at every plan and every minute: in passive mode a plan may
+        not run for hours, and the count must not wait for it.
+        """
+        last = self._last_baseline
+        self._last_baseline = now
+        if last is None or now <= last:
             return
-        elapsed = (now - self._last_plan).total_seconds()
+        elapsed = (now - last).total_seconds()
         open_quays = {
             ref
             for sid, refs in self._stops.items()
@@ -863,9 +904,11 @@ class Collector:
     def record_result(self, fetch: Fetch, now: datetime, outcome: Outcome) -> None:
         """Note the answer to a fetch, and when to try again on failure."""
         quay = self._quays.get(fetch.ref)
-        self.counters.by_reason[fetch.reason.value] = (
-            self.counters.by_reason.get(fetch.reason.value, 0) + 1
-        )
+        if outcome.sent:
+            # A request the client refused locally cost nothing.
+            self.counters.by_reason[fetch.reason.value] = (
+                self.counters.by_reason.get(fetch.reason.value, 0) + 1
+            )
         if quay is None:
             return
         if outcome.ok:
@@ -939,6 +982,8 @@ class Collector:
                 deadlines.append(sig.habit_next - prewarm(sig, self.profile))
         # A quay overdue is polled at the next wake-up; a signal deadline
         # already past changes nothing any more.
+        if self.sync_until is not None:
+            deadlines.append(self.sync_until)
         later = [when for when in [*dues, *deadlines] if when > now]
         wake = min(later, default=now + WAKE_MAX)
         if any(when <= now for when in dues):
@@ -975,12 +1020,18 @@ class Collector:
         self, first_useful: Mapping[str, Mapping[str, timedelta | None]], now: datetime
     ) -> float:
         """Return the requests per hour of the current plan (quota sensor)."""
-        if self.passive:
+        if self.passive or self.sync_off:
             return 0.0
         return self._planned_per_hour(first_useful, now)
 
     def note_passive_request(self, day: date, polls: int) -> None:
-        """Count an explicit request in passive mode (migration proposal)."""
+        """Count an explicit request in passive mode (migration proposal).
+
+        Only a request that polled: an automation calling every minute,
+        most of it within the cooldown, must not read as 1440 a day.
+        """
+        if polls <= 0:
+            return
         key = day.isoformat()
         counts = self.passive_days.setdefault(key, [0, 0])
         counts[0] += 1
@@ -1001,6 +1052,8 @@ class Collector:
         return {
             "mode": self.mode.value,
             "passive": self.passive,
+            "sync_off": self.sync_off,
+            "sync_until": self.sync_until.isoformat() if self.sync_until else None,
             "adaptive": self.adaptive,
             "degradation": self.degradation,
             "profile": {

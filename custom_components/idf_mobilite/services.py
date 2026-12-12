@@ -1,8 +1,8 @@
-"""Actions: departures from the cache, and a guarded refresh."""
+"""Actions: departures from the cache, a guarded refresh, the sync."""
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any, cast
 
 import probatio
@@ -15,16 +15,21 @@ from homeassistant.core import (
     SupportsResponse,
     callback,
 )
-from homeassistant.exceptions import ServiceValidationError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import config_validation as cv, device_registry as dr
+from homeassistant.helpers.service import async_register_admin_service
 from homeassistant.util import dt as dt_util
 
 from .board import is_running, minutes_until
 from .const import (
+    ACTIVATE_MAX_MINUTES,
     CONTRACT_VERSION,
     DEFAULT_WATCH_MINUTES,
     DOMAIN,
     REFRESH_COOLDOWN_SECONDS,
+    SYNC_OFF,
+    SYNC_ON,
+    SYNC_TIMED,
     WATCH_MAX_MINUTES,
 )
 from .coordinator import IdfMobiliteConfigEntry
@@ -33,7 +38,12 @@ SERVICE_GET_DEPARTURES = "get_departures"
 SERVICE_REFRESH = "refresh"
 SERVICE_WATCH = "watch"
 SERVICE_RESET_LEARNING = "reset_learning"
+SERVICE_ACTIVATE = "activate"
+SERVICE_DEACTIVATE = "deactivate"
 ATTR_MINUTES = "minutes"
+ATTR_DURATION = "duration"
+ATTR_UNTIL = "until"
+ATTR_EXTEND = "extend"
 
 ATTR_DEVICE_ID = "device_id"
 ATTR_LINES = "lines"
@@ -59,13 +69,30 @@ GET_DEPARTURES_SCHEMA = probatio.Schema(
         probatio.Optional(ATTR_INCLUDE_NOT_RUNNING, default=False): cv.boolean,
     }
 )
+# An entry, or stops: both at once would leave one of them ignored.
+_TARGET = {
+    probatio.Exclusive(ATTR_CONFIG_ENTRY_ID, "target"): cv.string,
+    probatio.Exclusive(ATTR_DEVICE_ID, "target"): probatio.All(
+        cv.ensure_list, [cv.string]
+    ),
+}
 REFRESH_SCHEMA = probatio.Schema(
     {
-        probatio.Optional(ATTR_CONFIG_ENTRY_ID): cv.string,
-        probatio.Optional(ATTR_DEVICE_ID): probatio.All(cv.ensure_list, [cv.string]),
+        **_TARGET,
         probatio.Optional(ATTR_INCLUDE_MESSAGES, default=False): cv.boolean,
     }
 )
+ACTIVATE_SCHEMA = probatio.Schema(
+    {
+        **_TARGET,
+        probatio.Exclusive(ATTR_DURATION, "end"): probatio.All(
+            probatio.Coerce(int), probatio.Range(min=1, max=ACTIVATE_MAX_MINUTES)
+        ),
+        probatio.Exclusive(ATTR_UNTIL, "end"): cv.string,
+        probatio.Optional(ATTR_EXTEND, default=True): cv.boolean,
+    }
+)
+DEACTIVATE_SCHEMA = probatio.Schema(_TARGET)
 WATCH_SCHEMA = probatio.Schema(
     {
         probatio.Required(ATTR_DEVICE_ID): probatio.All(cv.ensure_list, [cv.string]),
@@ -92,18 +119,29 @@ def async_setup_services(hass: HomeAssistant) -> None:
         await _async_refresh(hass, call)
 
     async def watch(call: ServiceCall) -> None:
+        minutes = call.data[ATTR_MINUTES]
         for entry, subentry_ids in _stops_by_entry(hass, call.data[ATTR_DEVICE_ID]):
-            await entry.runtime_data.demand.async_watch(
-                subentry_ids, call.data[ATTR_MINUTES]
-            )
+            sync = entry.runtime_data.sync
+            if not sync.active and minutes > 0:
+                # Watching a stop of an entry asleep wakes the entry up for
+                # that long, then lets it sleep again.
+                await sync.async_set(SYNC_TIMED, sync.timed_until(minutes))
+            await entry.runtime_data.demand.async_watch(subentry_ids, minutes)
 
     async def reset_learning(call: ServiceCall) -> None:
         if devices := call.data.get(ATTR_DEVICE_ID):
             for entry, subentry_ids in _stops_by_entry(hass, devices):
                 await entry.runtime_data.demand.async_reset(subentry_ids)
             return
-        for entry in hass.config_entries.async_loaded_entries(DOMAIN):
+        for entry in _all_loaded(hass):
             await entry.runtime_data.demand.async_reset(None)
+
+    async def activate(call: ServiceCall) -> None:
+        await _async_activate(hass, call)
+
+    async def deactivate(call: ServiceCall) -> None:
+        for entry, _stops in _target_entries(hass, call):
+            await entry.runtime_data.sync.async_set(SYNC_OFF)
 
     hass.services.async_register(
         DOMAIN,
@@ -116,12 +154,32 @@ def async_setup_services(hass: HomeAssistant) -> None:
         DOMAIN, SERVICE_REFRESH, refresh, schema=REFRESH_SCHEMA
     )
     hass.services.async_register(DOMAIN, SERVICE_WATCH, watch, schema=WATCH_SCHEMA)
-    hass.services.async_register(
+    # Erasing what was learnt is not for every user of the house.
+    async_register_admin_service(
+        hass,
         DOMAIN,
         SERVICE_RESET_LEARNING,
         reset_learning,
         schema=RESET_LEARNING_SCHEMA,
     )
+    hass.services.async_register(
+        DOMAIN, SERVICE_ACTIVATE, activate, schema=ACTIVATE_SCHEMA
+    )
+    hass.services.async_register(
+        DOMAIN, SERVICE_DEACTIVATE, deactivate, schema=DEACTIVATE_SCHEMA
+    )
+
+
+def _all_loaded(hass: HomeAssistant) -> list[IdfMobiliteConfigEntry]:
+    """Return the loaded entries, else raise: an action must not do nothing."""
+    entries: list[IdfMobiliteConfigEntry] = list(
+        hass.config_entries.async_loaded_entries(DOMAIN)
+    )
+    if not entries:
+        raise ServiceValidationError(
+            translation_domain=DOMAIN, translation_key="entry_not_loaded"
+        )
+    return entries
 
 
 def _loaded_entry(hass: HomeAssistant, entry_id: str) -> IdfMobiliteConfigEntry:
@@ -195,6 +253,10 @@ def _get_departures(hass: HomeAssistant, call: ServiceCall) -> ServiceResponse:
                 if data and data.last_update
                 else None,
                 "polling": coordinator.published_polling(data),
+                "sync_mode": coordinator.sync_mode,
+                "sync_until": coordinator.sync_until.isoformat()
+                if coordinator.sync_until
+                else None,
                 "traffic_status": data.traffic_status if data else None,
                 "walk": dict(data.walk) if data and data.walk else None,
                 "departures": departures[: call.data[ATTR_LIMIT]],
@@ -239,27 +301,150 @@ def _stops_by_entry(
     return [(_loaded_entry(hass, eid), ids) for eid, ids in grouped.items()]
 
 
+def _target_entries(
+    hass: HomeAssistant, call: ServiceCall
+) -> list[tuple[IdfMobiliteConfigEntry, set[str]]]:
+    """Return the entries an action targets, with the stops named.
+
+    config_entry_id: that entry. device_id: the entries of those stops
+    (or of an "PRIM API" device, with no stop). Neither: every loaded entry.
+    """
+    if entry_id := call.data.get(ATTR_CONFIG_ENTRY_ID):
+        return [(_loaded_entry(hass, entry_id), set())]
+    devices = call.data.get(ATTR_DEVICE_ID)
+    if not devices:
+        return [(entry, set()) for entry in _all_loaded(hass)]
+    registry = dr.async_get(hass)
+    grouped: dict[str, set[str]] = {}
+    for device_id in devices:
+        device = registry.async_get(device_id)
+        subentry_id, entry_id = _stop_of_device(device)
+        if subentry_id is not None and entry_id is not None:
+            grouped.setdefault(entry_id, set()).add(subentry_id)
+            continue
+        if (
+            device is not None
+            and device.config_entry_id is not None
+            and (DOMAIN, device.config_entry_id) in device.identifiers
+        ):
+            grouped.setdefault(device.config_entry_id, set())
+            continue
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="device_not_found",
+            translation_placeholders={"device_id": device_id},
+        )
+    return [(_loaded_entry(hass, eid), ids) for eid, ids in grouped.items()]
+
+
+def _parse_until(text: str, now: datetime) -> datetime:
+    """Return the end of an activation: a time today, or a date and time.
+
+    A time already past is refused rather than moved to tomorrow: an
+    automation late by a minute must not keep the sync on for a day.
+    """
+    when = dt_util.parse_datetime(text)
+    if when is None:
+        clock = dt_util.parse_time(text)
+        if clock is None:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="sync_until_invalid",
+                translation_placeholders={"until": text},
+            )
+        when = datetime.combine(dt_util.as_local(now).date(), clock)
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=dt_util.get_default_time_zone())
+    when = dt_util.as_utc(when)
+    if when <= now:
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="sync_until_past",
+            translation_placeholders={"until": text},
+        )
+    if when - now > timedelta(minutes=ACTIVATE_MAX_MINUTES):
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="sync_until_too_far",
+            translation_placeholders={"hours": str(ACTIVATE_MAX_MINUTES // 60)},
+        )
+    return when
+
+
+async def _async_activate(hass: HomeAssistant, call: ServiceCall) -> None:
+    """Turn the sync on, for good or until a time; stops named are watched."""
+    now = dt_util.utcnow()
+    until: datetime | None = None
+    if duration := call.data.get(ATTR_DURATION):
+        until = now + timedelta(minutes=duration)
+    elif text := call.data.get(ATTR_UNTIL):
+        until = _parse_until(str(text), now)
+    targets = _target_entries(hass, call)
+    for entry, subentry_ids in targets:
+        sync = entry.runtime_data.sync
+        if until is None:
+            await sync.async_set(SYNC_ON)
+        else:
+            await sync.async_set(SYNC_TIMED, until, extend=call.data[ATTR_EXTEND])
+        if subentry_ids:
+            await entry.runtime_data.demand.async_watch(
+                subentry_ids,
+                DEFAULT_WATCH_MINUTES,
+                until=until or now + timedelta(minutes=DEFAULT_WATCH_MINUTES),
+            )
+
+
+def _check_sync(entry: IdfMobiliteConfigEntry) -> None:
+    """Refuse a refresh while the entry's sync is off."""
+    if not entry.runtime_data.sync.active:
+        raise ServiceValidationError(
+            translation_domain=DOMAIN, translation_key="sync_disabled"
+        )
+
+
+def _check_refreshed(entry: IdfMobiliteConfigEntry) -> None:
+    """Raise when the refresh just asked for did not get its answers."""
+    departures = entry.runtime_data.departures
+    if departures.last_update_success and not departures.last_poll_errors:
+        return
+    if departures.last_poll_errors:
+        error = "; ".join(departures.last_poll_errors)
+    else:
+        error = type(departures.last_exception).__name__
+    raise HomeAssistantError(
+        translation_domain=DOMAIN,
+        translation_key="refresh_failed",
+        translation_placeholders={"error": error},
+    )
+
+
 async def _async_refresh(hass: HomeAssistant, call: ServiceCall) -> None:
-    """Poll now, unless a poll just ran or PRIM asked to wait.
+    """Poll now, unless a poll just ran, PRIM asked to wait or sync is off.
 
     With device_id, only those stops are polled (and get hot for a while);
-    each quay keeps the cooldown of an explicit request.
+    each quay keeps the cooldown of an explicit request. A failure of PRIM
+    raises: an automation can tell.
     """
     if devices := call.data.get(ATTR_DEVICE_ID):
         for entry, subentry_ids in _stops_by_entry(hass, devices):
+            _check_sync(entry)
             _check_not_blocked(entry)
             if call.data[ATTR_INCLUDE_MESSAGES]:
                 await entry.runtime_data.messages.async_refresh()
-            await entry.runtime_data.departures.async_request_stops(subentry_ids)
+            await entry.runtime_data.departures.async_request_stops(
+                subentry_ids, wait=True
+            )
+            _check_refreshed(entry)
         return
     if entry_id := call.data.get(ATTR_CONFIG_ENTRY_ID):
         entries = [_loaded_entry(hass, entry_id)]
     else:
-        entries = list(hass.config_entries.async_loaded_entries(DOMAIN))
+        entries = _all_loaded(hass)
     now = dt_util.utcnow()
     cooldown = timedelta(seconds=REFRESH_COOLDOWN_SECONDS)
     for entry in entries:
         runtime = entry.runtime_data
+        _check_sync(entry)
         _check_not_blocked(entry)
         last = runtime.departures.last_poll
         if last is not None and now - last < cooldown:
@@ -273,6 +458,7 @@ async def _async_refresh(hass: HomeAssistant, call: ServiceCall) -> None:
         if call.data[ATTR_INCLUDE_MESSAGES]:
             await runtime.messages.async_refresh()
         await runtime.departures.async_refresh()
+        _check_refreshed(entry)
 
 
 def _check_not_blocked(entry: IdfMobiliteConfigEntry) -> None:

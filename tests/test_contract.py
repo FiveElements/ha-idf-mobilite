@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta
 import json
 from pathlib import Path
 from typing import Any
@@ -10,6 +11,7 @@ from jsonschema import Draft202012Validator
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.core import HomeAssistant
+from homeassistant.util import dt as dt_util
 
 from .conftest import (
     LINE_BUS,
@@ -163,6 +165,31 @@ async def test_smart_collection_keys(
     assert attrs["poll_interval"] == 60
     assert all(dep["observed_at"] for dep in attrs["departures"])
     assert "observed_at" not in SCHEMA["$defs"]["departure"]["required"]
+
+
+async def test_sync_keys(
+    hass: HomeAssistant, servers: FakeServers, entry: MockConfigEntry
+) -> None:
+    """Keys added by the situational sync: always present, not required."""
+    attrs = await _attributes(hass, servers, entry)
+    added = {"sync_mode", "sync_until"}
+    assert added <= set(SCHEMA["properties"])
+    assert not added & set(SCHEMA["required"])
+    assert attrs["sync_mode"] == "on"
+    assert attrs["sync_until"] is None
+    until = dt_util.utcnow() + timedelta(hours=1)
+    await entry.runtime_data.sync.async_set("timed", until, extend=False)
+    await hass.async_block_till_done()
+    attrs = json.loads(json.dumps(dict(hass.states.get(NEXT).attributes)))
+    _validator().validate(attrs)
+    assert attrs["sync_mode"] == "timed"
+    assert datetime.fromisoformat(attrs["sync_until"]) == until
+    await entry.runtime_data.sync.async_set("off")
+    await hass.async_block_till_done()
+    attrs = json.loads(json.dumps(dict(hass.states.get(NEXT).attributes)))
+    _validator().validate(attrs)
+    assert attrs["sync_mode"] == "off"
+    assert attrs["sync_until"] is None
 
 
 async def test_v01_keys_never_removed(

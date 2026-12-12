@@ -1,0 +1,99 @@
+blueprint:
+  name: Synchro trajet IDF
+  description: >-
+    Active la synchronisation Île-de-France Mobilités pendant la plage horaire
+    d'un trajet (par exemple de 7 h 15 à 9 h en semaine), puis la laisse se
+    désactiver seule à la fin de la plage. Le reste du temps, avec la
+    synchronisation désactivée, l'intégration n'envoie aucune requête. Se
+    rattrape après un redémarrage de Home Assistant pendant la plage.
+  domain: automation
+  source_url: https://github.com/FiveElements/ha-idf-mobilite/blob/main/blueprints/automation/idf_mobilite/synchro_trajet.yaml
+  homeassistant:
+    min_version: "2026.12.0"
+  input:
+    entry:
+      name: Clé API
+      description: Entrée de l'intégration dont la synchronisation est activée.
+      selector:
+        config_entry:
+          integration: idf_mobilite
+    stops:
+      name: Arrêts du trajet
+      description: >-
+        Facultatif : ces arrêts sont aussi surveillés jusqu'à la fin de la
+        plage (leur clé est celle qui est activée). Vide : toute la clé.
+      default: []
+      selector:
+        device:
+          multiple: true
+          filter:
+            - integration: idf_mobilite
+    after:
+      name: Début de la plage
+      default: "07:15:00"
+      selector:
+        time: {}
+    before:
+      name: Fin de la plage
+      description: La synchronisation se désactive seule à cette heure.
+      default: "09:00:00"
+      selector:
+        time: {}
+    days:
+      name: Jours
+      default: [mon, tue, wed, thu, fri]
+      selector:
+        select:
+          multiple: true
+          options:
+            - label: Lundi
+              value: mon
+            - label: Mardi
+              value: tue
+            - label: Mercredi
+              value: wed
+            - label: Jeudi
+              value: thu
+            - label: Vendredi
+              value: fri
+            - label: Samedi
+              value: sat
+            - label: Dimanche
+              value: sun
+
+triggers:
+  - trigger: time
+    at: !input after
+  # A restart during the window: the sync is turned on again.
+  - trigger: homeassistant
+    event: start
+
+variables:
+  entry: !input entry
+  stops: !input stops
+  before: !input before
+
+conditions:
+  - condition: time
+    after: !input after
+    before: !input before
+    weekday: !input days
+
+actions:
+  # config_entry_id and device_id cannot go together: the stops name their
+  # key.
+  - if:
+      - condition: template
+        value_template: "{{ stops | count > 0 }}"
+    then:
+      - action: idf_mobilite.activate
+        data:
+          device_id: "{{ stops }}"
+          until: "{{ before }}"
+    else:
+      - action: idf_mobilite.activate
+        data:
+          config_entry_id: "{{ entry }}"
+          until: "{{ before }}"
+
+mode: single

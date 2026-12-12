@@ -6,19 +6,22 @@ from pathlib import Path
 import shutil
 from typing import Any
 
+from freezegun.api import FrozenDateTimeFactory
 import pytest
-from pytest_homeassistant.common import async_mock_service
+from pytest_homeassistant.common import async_fire_time_changed, async_mock_service
 
 from custom_components.idf_mobilite.const import BUS_EVENT
 from homeassistant.components.automation.config import AUTOMATION_BLUEPRINT_SCHEMA
 from homeassistant.components.blueprint import models
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
+from homeassistant.util import dt as dt_util
 from homeassistant.util.yaml import load_yaml_dict
 
 SOURCE = Path(__file__).resolve().parent.parent / "blueprints" / "automation"
 DEPART = "idf_mobilite/alerte_depart.yaml"
 PERTURBATION = "idf_mobilite/alerte_perturbation.yaml"
+SYNC = "idf_mobilite/synchro_trajet.yaml"
 
 
 def _load(path: str) -> models.Blueprint:
@@ -52,11 +55,18 @@ def test_blueprints_load() -> None:
         "line",
         "after",
         "before",
+        "sync",
         "days",
         "notify_targets",
         "actions",
     }
-    for blueprint in (depart, perturbation):
+    sync = _load(SYNC)
+    assert sync.name == "Synchro trajet IDF"
+    assert set(sync.inputs) == {"entry", "stops", "after", "before", "days"}
+    assert sync.inputs["entry"]["selector"]["config_entry"] == {
+        "integration": "idf_mobilite"
+    }
+    for blueprint in (depart, perturbation, sync):
         url = blueprint.metadata["source_url"]
         assert url.startswith("https://github.com/FiveElements/ha-idf-mobilite/")
         assert blueprint.metadata["domain"] == "automation"
@@ -208,3 +218,101 @@ async def test_perturbation_alert(hass: HomeAssistant, tmp_path: Path) -> None:
         "Fin de perturbation T9",
     ]
     assert sent[0].data["message"] == "Trafic perturbé"
+
+
+@pytest.mark.parametrize("expected_lingering_timers", [True])
+async def test_depart_alert_with_advance_takes_an_unwarned_time_to_leave(
+    hass: HomeAssistant, tmp_path: Path
+) -> None:
+    sent = async_mock_service(hass, "notify", "send_message")
+    await _automation(
+        hass,
+        tmp_path,
+        DEPART,
+        {"stop": "stop-device", "advance": 5, "notify_targets": ["notify.demo"]},
+    )
+    # Warned before: the leave_soon did the alert, the time_to_leave not.
+    _fire(hass, "time_to_leave", leave_in=0, warned=True, **LEAVE)
+    await hass.async_block_till_done()
+    assert sent == []
+    # First seen at its leaving time: no leave_soon ever came.
+    _fire(hass, "time_to_leave", leave_in=0, warned=False, **LEAVE)
+    await hass.async_block_till_done()
+    [call] = sent
+    assert call.data["message"].endswith("partez maintenant.")
+
+
+@pytest.mark.parametrize("expected_lingering_timers", [True])
+async def test_sync_trip(hass: HomeAssistant, tmp_path: Path) -> None:
+    await hass.config.async_set_time_zone("UTC")
+    activate = async_mock_service(hass, "idf_mobilite", "activate")
+    await _automation(
+        hass,
+        tmp_path,
+        SYNC,
+        {
+            "entry": "entry-id",
+            "after": "00:00:00",
+            "before": "23:59:59",
+            "days": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"],
+        },
+    )
+    await hass.services.async_call(
+        "automation", "trigger", {"entity_id": "all"}, blocking=True
+    )
+    await hass.async_block_till_done()
+    [call] = activate
+    assert call.data == {"config_entry_id": "entry-id", "until": "23:59:59"}
+
+
+@pytest.mark.parametrize("expected_lingering_timers", [True])
+async def test_sync_trip_with_stops(hass: HomeAssistant, tmp_path: Path) -> None:
+    await hass.config.async_set_time_zone("UTC")
+    activate = async_mock_service(hass, "idf_mobilite", "activate")
+    await _automation(
+        hass,
+        tmp_path,
+        SYNC,
+        {
+            "entry": "entry-id",
+            "stops": ["stop-device"],
+            "after": "00:00:00",
+            "before": "23:59:59",
+            "days": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"],
+        },
+    )
+    await hass.services.async_call(
+        "automation", "trigger", {"entity_id": "all"}, blocking=True
+    )
+    await hass.async_block_till_done()
+    [call] = activate
+    assert call.data == {"device_id": ["stop-device"], "until": "23:59:59"}
+
+
+@pytest.mark.parametrize("expected_lingering_timers", [True])
+async def test_perturbation_alert_syncs_its_window(
+    hass: HomeAssistant, tmp_path: Path, freezer: FrozenDateTimeFactory
+) -> None:
+    await hass.config.async_set_time_zone("UTC")
+    # A Monday, a second before the window opens.
+    freezer.move_to("2026-12-14 07:59:59+00:00")
+    activate = async_mock_service(hass, "idf_mobilite", "activate")
+    sent = async_mock_service(hass, "notify", "send_message")
+    await _automation(
+        hass,
+        tmp_path,
+        PERTURBATION,
+        {
+            "stop": "stop-device",
+            "after": "08:00:00",
+            "before": "09:00:00",
+            "sync": True,
+            "notify_targets": ["notify.demo"],
+        },
+    )
+    freezer.move_to("2026-12-14 08:00:00+00:00")
+    async_fire_time_changed(hass, dt_util.utcnow())
+    await hass.async_block_till_done()
+    [call] = activate
+    assert call.data == {"device_id": "stop-device", "until": "09:00:00"}
+    assert sent == []

@@ -671,9 +671,16 @@ class StopSubentryFlow(ConfigSubentryFlow):
         )
 
     def _client(self) -> PrimClient:
-        """Return a PRIM client with the entry's key."""
+        """Return a PRIM client with the entry's key.
+
+        With the entry's quota tracker when it is loaded: a 429 in progress
+        holds the probes back, and they count in the quota sensors.
+        """
+        entry = self._get_entry()
+        runtime = getattr(entry, "runtime_data", None)
+        quota = runtime.quota if isinstance(runtime, IdfMobiliteRuntime) else None
         return PrimClient(
-            async_get_clientsession(self.hass), self._get_entry().data[CONF_API_KEY]
+            async_get_clientsession(self.hass), entry.data[CONF_API_KEY], quota
         )
 
     async def _async_probe(
@@ -874,7 +881,9 @@ class StopSubentryFlow(ConfigSubentryFlow):
         schema[probatio.Required(CONF_COLLECTION, default={})] = _collection_section(
             _collection_defaults(
                 (user_input or {}).get(CONF_COLLECTION),
-                _presence_default(self._get_entry(), {CONF_ORIGIN: DEFAULT_ORIGIN}),
+                # The walk typed in, else the entry's default zone (none for
+                # an entry migrated from 1.1: it must poll as before).
+                _presence_default(self._get_entry(), (user_input or {}).get(CONF_WALK)),
             )
         )
         return self.async_show_form(

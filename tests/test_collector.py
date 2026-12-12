@@ -279,14 +279,15 @@ def test_explicit_requests_skip_the_cap_and_keep_a_cooldown() -> None:
     assert c.mark_due(["unknown"], later, cooldown=c.cooldown()) == []
 
 
-def test_explicit_on_switched_off_stop_polls_once() -> None:
+def test_explicit_never_polls_a_switched_off_stop() -> None:
     c = _collector()
     c.sync_refs({"a": Q[:1]})
     off = {"a": _sig(gate="switch")}
     assert c.plan(NOW, off, {}).fetches == ()
     c.mark_due(Q[:1], NOW, cooldown=timedelta())
     plan = c.plan(NOW, off, {})
-    assert [f.ref for f in plan.fetches] == Q[:1]
+    # The switch says "no request": an update_entity does not override it.
+    assert plan.fetches == ()
     assert plan.decisions["a"].interest is SUSP
     assert plan.message_factor is None
 
@@ -442,7 +443,8 @@ def test_passive_plans_only_marked_quays() -> None:
     assert c.planned_per_hour({}, later) == 0.0
     c.mark_due(Q[:2], later, cooldown=timedelta(seconds=20))
     assert len(c.plan(later, {"a": _sig()}, {}).fetches) == 2
-    assert c.counters.baseline == 0
+    # Passive too: two quays over two hours at the 60 s scan interval.
+    assert c.counters.baseline == 240
     off = c.plan(later, {"a": _sig(gate="switch")}, {})
     assert off.decisions["a"].interest is SUSP
 
@@ -658,3 +660,83 @@ def test_set_mode_and_as_dict() -> None:
     c.sync_refs({})
     assert c.quays() == {}
     assert c.stop_interval("a", {}, NOW) == (None, None)
+
+
+def test_timed_sync_makes_open_stops_hot() -> None:
+    until = NOW + timedelta(minutes=30)
+    sig = _sig(configured=True, presence=0, sync_until=until)
+    assert col.decide_interest(sig, ECONOMY, NOW) == (HOT, R.SYNC)
+    # The switch still wins; past its end the sync says nothing.
+    assert col.decide_interest(_sig(gate="switch", sync_until=until), ECONOMY, NOW) == (
+        SUSP,
+        R.SWITCH,
+    )
+    assert col.decide_interest(sig, ECONOMY, until) == (SUSP, R.IDLE)
+    c = _collector("economy")
+    c.sync_refs({"a": Q[:1]})
+    c.sync_until = until
+    plan = c.plan(NOW, {"a": _sig(configured=True, presence=0)}, {})
+    assert plan.decisions["a"].reason is R.SYNC
+    # The end of the sync is a deadline: the level drops on time.
+    c.reschedule(NOW, {})
+    assert c.wake_at(NOW + timedelta(minutes=29, seconds=50)) <= until + timedelta(
+        seconds=5
+    )
+
+
+def test_sync_off_polls_nothing_even_forced() -> None:
+    c = _collector()
+    c.sync_refs({"a": Q[:2]})
+    c.sync_off = True
+    c.mark_due(Q[:2], NOW, cooldown=timedelta())
+    plan = c.plan(NOW, {"a": _sig()}, {})
+    assert plan.fetches == ()
+    assert plan.decisions["a"].interest is SUSP
+    assert plan.decisions["a"].reason is R.SYNC_OFF
+    assert plan.message_factor is None
+    assert c.planned_per_hour({}, NOW) == 0.0
+    # The request is dropped, not kept for later.
+    c.sync_off = False
+    assert [f.reason for f in c.plan(NOW, {"a": _sig()}, {}).fetches] == [
+        R.DEFAULT,
+        R.DEFAULT,
+    ]
+    assert c.as_dict()["sync_off"] is False
+
+
+def test_passive_restart_with_a_recent_board_polls_nothing() -> None:
+    c = _collector(passive=True)
+    c.sync_refs({"a": Q[:2]})
+    dump = {
+        "quays": {
+            Q[0]: {
+                "fetched": (NOW - timedelta(minutes=10)).isoformat(),
+                "departures": [{"expected": NOW.isoformat(), "line_id": "C09001"}],
+            }
+        }
+    }
+    assert Q[0] in c.load(dump, NOW, NOW.date())
+    plan = c.plan(NOW, {"a": _sig()}, {})
+    # Only the quay with nothing restored is polled.
+    assert [f.ref for f in plan.fetches] == [Q[1]]
+    _poll_all(c, NOW, plan)
+    c.reschedule(NOW, {})
+    # An explicit request still polls it.
+    c.mark_due(Q[:1], NOW, cooldown=timedelta(seconds=20))
+    assert [f.ref for f in c.plan(NOW, {"a": _sig()}, {}).fetches] == [Q[0]]
+
+
+def test_request_without_poll_is_not_counted_for_the_migration() -> None:
+    c = _collector(passive=True)
+    c.note_passive_request(date(2026, 12, 14), 0)
+    assert c.passive_usage() == (0, 0, 0)
+
+
+def test_local_refusal_is_not_counted_by_reason() -> None:
+    c = _collector()
+    c.sync_refs({"a": Q[:1]})
+    fetch = col.Fetch(Q[0], R.DEFAULT)
+    c.record_result(fetch, NOW, col.Outcome(ok=False, error="rate_limited", sent=False))
+    assert c.counters.by_reason == {}
+    c.record_result(fetch, NOW, col.Outcome(ok=False, error="rate_limited"))
+    assert c.counters.by_reason == {"default": 1}

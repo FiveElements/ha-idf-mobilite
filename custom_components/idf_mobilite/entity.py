@@ -6,6 +6,7 @@ from typing import Any
 
 from homeassistant.config_entries import ConfigSubentry
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
+from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
 
@@ -18,6 +19,7 @@ from .const import (
     PRIM_PORTAL_URL,
 )
 from .coordinator import DeparturesCoordinator, StopData, WalkSettings
+from .sync import SyncController
 from .walk import leave_in
 
 
@@ -43,6 +45,29 @@ def api_device_info(entry_id: str) -> DeviceInfo:
         entry_type=DeviceEntryType.SERVICE,
         configuration_url=PRIM_PORTAL_URL,
     )
+
+
+class SyncEntity(Entity):
+    """An entity of the situational sync, on the API device of the entry.
+
+    Written on every change of the sync, never polled: none of them sends
+    a request of its own.
+    """
+
+    _attr_has_entity_name = True
+    _attr_should_poll = False
+
+    def __init__(self, sync: SyncController, entry_id: str, key: str) -> None:
+        """Attach the entity to the API device of the entry."""
+        self._sync = sync
+        self._attr_unique_id = f"{entry_id}_{key}"
+        self._attr_translation_key = key
+        self._attr_device_info = api_device_info(entry_id)
+
+    async def async_added_to_hass(self) -> None:
+        """Follow the sync."""
+        await super().async_added_to_hass()
+        self.async_on_remove(self._sync.add_listener(self.async_write_ha_state))
 
 
 class IdfMobiliteEntity(CoordinatorEntity[DeparturesCoordinator]):

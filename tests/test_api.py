@@ -331,15 +331,23 @@ async def test_blocked_api_raises_without_request() -> None:
 
 
 def test_daily_backoff_grows_and_reset_lifts_it() -> None:
-    now = datetime(2026, 12, 12, tzinfo=UTC)
-    quota = QuotaTracker(clock=lambda: now)
+    clock = [datetime(2026, 12, 12, tzinfo=UTC)]
+    quota = QuotaTracker(clock=lambda: clock[0])
     error = PrimRateLimitError("x", api="navitia", daily=True)
     steps = []
     for _ in range(5):
         quota.rate_limited(error)
         until = quota.blocked_until("navitia")
         assert until is not None
-        steps.append(until - now)
+        steps.append(until - clock[0])
+        # The requests in flight when the quota ran out answer 429 too:
+        # still one step.
+        quota.rate_limited(error)
+        quota.rate_limited(error)
+        assert quota.blocked_until("navitia") == until
+        # The next 429 comes once the block is over.
+        clock[0] = until
+    now = clock[0]
     assert steps == [
         timedelta(minutes=15),
         timedelta(minutes=30),
@@ -403,6 +411,37 @@ async def test_token_bucket_spaces_requests() -> None:
         await client.line_reports("C09001")
     # 3 per second with a burst of 2: eight requests had to wait.
     assert clock.slept >= 2.6
+
+
+async def test_request_waiting_for_its_token_checks_the_block_again() -> None:
+    clock = FakeClock()
+    quotas: list[QuotaTracker] = []
+
+    async def sleep(seconds: float) -> None:
+        # The request ahead got a 429 meanwhile.
+        await clock.sleep(seconds)
+        quotas[0].block("navitia", quotas[0].now() + timedelta(minutes=1), daily=True)
+
+    quota = QuotaTracker(monotonic=clock.monotonic, sleep=sleep)
+    quotas.append(quota)
+    servers = FakeServers()
+    client = _client(servers, quota)
+    await client.line_reports("C09001")
+    await client.line_reports("C09001")
+    with pytest.raises(PrimRateLimitError) as info:
+        await client.line_reports("C09001")
+    assert info.value.local is True
+    assert info.value.daily is True
+    assert len(servers.calls) == 2
+    assert quota.sent() == {"navitia": 2}
+
+
+def test_second_limit_never_shortens_a_block() -> None:
+    now = datetime(2026, 12, 12, tzinfo=UTC)
+    quota = QuotaTracker(clock=lambda: now)
+    quota.rate_limited(PrimRateLimitError("x", api="navitia", retry_after=50))
+    quota.rate_limited(PrimRateLimitError("x", api="navitia", retry_after=2))
+    assert quota.blocked_until("navitia") == now + timedelta(seconds=50)
 
 
 async def test_bucket_rate_follows_limit_second() -> None:

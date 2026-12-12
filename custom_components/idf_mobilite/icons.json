@@ -80,6 +80,9 @@
       },
       "requests_saved_today": {
         "default": "mdi:piggy-bank-outline"
+      },
+      "sync_until": {
+        "default": "mdi:timer-sync-outline"
       }
     },
     "binary_sensor": {
@@ -120,6 +123,26 @@
           "off": "mdi:sync-off"
         }
       }
+    },
+    "select": {
+      "sync_mode": {
+        "default": "mdi:sync",
+        "state": {
+          "off": "mdi:sync-off",
+          "on": "mdi:sync",
+          "timed": "mdi:timer-sync-outline"
+        }
+      }
+    },
+    "number": {
+      "sync_duration": {
+        "default": "mdi:timer-cog-outline"
+      }
+    },
+    "button": {
+      "sync_activate": {
+        "default": "mdi:play-circle-outline"
+      }
     }
   },
   "services": {
@@ -134,6 +157,12 @@
     },
     "reset_learning": {
       "service": "mdi:broom"
+    },
+    "activate": {
+      "service": "mdi:sync"
+    },
+    "deactivate": {
+      "service": "mdi:sync-off"
     }
   }
 }
