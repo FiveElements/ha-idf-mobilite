@@ -12,8 +12,9 @@
   autres quais sont à jour, et l'attribut `errors` de l'entité « Prochain
   départ » nomme le quai (`STIF:StopPoint:Q:…: stop-monitoring: HTTP 500`).
   `last_update` est alors l'heure du plus ancien relevé affiché.
-- **Quota épuisé (HTTP 429)** : les relevés sont suspendus 2 min, le tableau
-  reste affiché.
+- **Quota épuisé (HTTP 429)** : seule l'API concernée est suspendue (le délai
+  `Retry-After` de PRIM est respecté), le tableau reste affiché. Voir
+  [Quotas](#quotas).
 
 ## Aucun départ
 
@@ -21,14 +22,30 @@ Certains arrêts ne publient pas de temps réel à toute heure (nuit, ligne non
 équipée). L'état est alors `unknown` et `departures` est vide. Vérifier
 l'identifiant du quai dans les diagnostics (`monitoring_refs`).
 
+## Quotas
+
+Les capteurs de l'appareil « API PRIM » donnent le quota restant du jour par
+API (ceux de Navitia et de l'info trafic réseau sont désactivés par défaut).
+
+- **Réparation « Quota PRIM bientôt épuisé »** : moins de 10 % du quota restant,
+  ou un rythme qui ne tiendrait pas jusqu'au renouvellement. Les intervalles
+  sont déjà allongés d'eux-mêmes ; réduire le nombre de quais ou allonger les
+  intervalles dans les options. Elle disparaît au-delà de 20 %.
+- **Réparation « Quota PRIM épuisé »** : PRIM refuse l'API jusqu'au
+  renouvellement ; l'intégration réessaie après 15 min, 30 min, 1 h puis 2 h,
+  et les autres API continuent.
+- Les quotas s'appliquent par clé, toutes entrées confondues. Les diagnostics
+  (`quota`) montrent l'état de chaque API.
+
 ## Pas de messages trafic
 
-PRIM a déjà répondu 404 à `general-message` pour des lignes valides :
-l'intégration bascule alors sur Navitia `line_reports`. Si les deux échouent,
-les derniers messages connus sont conservés (tant qu'ils sont valides) et
-l'erreur figure dans `errors` sous l'identifiant de la ligne. Une clé refusée
-par l'API des messages seule (401/403) ne déclenche pas de ré-authentification :
-seul `stop-monitoring` en décide.
+L'info trafic vient d'un flux réseau unique (`disruptions_bulk`). S'il échoue,
+l'erreur figure dans `errors` de « Prochain départ » (`disruptions_bulk: …`) et
+les derniers messages restent affichés ; au-delà de 30 min sans flux,
+l'intégration interroge Navitia `line_reports` ligne par ligne, à débit limité.
+Une clé refusée par ce flux ou par Navitia (401/403) ne déclenche pas de
+ré-authentification : seul `stop-monitoring` en décide. Les diagnostics
+(`traffic_feed`, `messages`) indiquent la source utilisée.
 
 Les messages qui ne concernent qu'un arrêt (sortie fermée, ascenseur en panne
 dans une gare desservie par la ligne) ne sont pas affichés comme messages de la
@@ -49,7 +66,7 @@ est masquée, mais les noms d'arrêts y figurent.
 ## Limites connues
 
 - Pas de calcul d'itinéraire : l'intégration affiche les passages à un arrêt.
-- Les messages trafic concernent une ligne entière, pas un quai précis.
-- Le compte à rebours des entités suit l'intervalle de relevé ; les cartes le
-  recalculent côté navigateur.
+- Les messages trafic concernent une ligne ou un arrêt suivi, pas un quai précis.
+- Le compte à rebours des entités est recalculé chaque minute ; les cartes le
+  recalculent côté navigateur à la seconde.
 - Les quotas PRIM s'appliquent par clé, toutes entrées confondues.

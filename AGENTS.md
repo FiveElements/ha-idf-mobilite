@@ -6,8 +6,8 @@ This file provides guidance to Agentic Code when working with code in this repos
 
 A Home Assistant custom integration (`custom_components/idf_mobilite`,
 HACS-installable) for Île-de-France Mobilités real-time departures and traffic
-messages, through the PRIM API (SIRI Lite `stop-monitoring` and
-`general-message`, Navitia `line_reports` as fallback) and the IDFM open data
+messages, through the PRIM API (SIRI Lite `stop-monitoring`, the network-wide
+`disruptions_bulk` feed, Navitia `line_reports` as fallback) and the IDFM open data
 reference datasets (`arrets-lignes`, `referentiel-des-lignes`). Requires
 Python 3.14.2+ and Home Assistant 2026.12.2+. Declared quality scale is
 **platinum** (`manifest.json`).
@@ -15,9 +15,11 @@ Python 3.14.2+ and Home Assistant 2026.12.2+. Declared quality scale is
 The Lovelace cards live in a separate repository,
 [FiveElements/ha-idf-mobilite-cards](https://github.com/FiveElements/ha-idf-mobilite-cards).
 They read the attributes of the `next_departure` sensor: the shape of
-`departures`, `messages` and `lines` is a **contract** with that repository.
+`departures`, `messages` and `lines` is a **contract** with that repository,
+versioned by the `contract_version` attribute and described by the JSON Schema
+`docs/contract/next_departure.v1.json` (checked by `tests/test_contract.py`).
 Changing or removing a key there is a breaking change for the cards; adding one
-is not.
+is not (add it to the schema too).
 
 ## Commands
 
@@ -82,7 +84,7 @@ until this (or Ubuntu CI) has run:
 MSYS_NO_PATHCONV=1 docker run --rm \
   -v "$PWD:/src" -v ha-idf-mobilite-pip:/root/.cache/pip -w /src \
   python:3.14-bookworm bash -lc '
-    pip install -q pytest-homeassistant==2026.12.2 pytest-cov==7.1.0 mypy==1.18.2 ruff==0.17.6
+    pip install -q pytest-homeassistant==2026.12.2 pytest-cov==7.1.0 mypy==1.18.2 ruff==0.17.6 jsonschema==4.26.0
     pytest tests -q --cov=custom_components.idf_mobilite --cov-fail-under=95
     mypy custom_components/idf_mobilite
   '
@@ -101,15 +103,19 @@ workflow waits for the required checks of that commit (and refuses a tag off
 
 | Module | Role |
 | ------ | ---- |
-| `api.py` | `PrimClient` and `OpenDataClient`. No Home Assistant import; takes the injected aiohttp session; raises `PrimAuthError` (401/403), `PrimRateLimitError` (429), `PrimNotFoundError` (404), `PrimError` (anything else, transport, non-JSON). |
-| `parser.py` | SIRI Lite and Navitia parsing. No Home Assistant import. Every field is read through `_text` / `_dicts` / `_get`; a malformed visit or message is skipped. |
-| `coordinator.py` | One per entry. Polls every quay of every stop (4 at a time), fetches line reference data (missing lines at once, all lines daily), traffic messages per line on their own interval. Builds a `StopData` per stop subentry. |
-| `entity.py` | Base entity; one `SERVICE` device per stop subentry. |
-| `sensor.py` / `binary_sensor.py` | `next_departure` (the cards' entity), `minutes_until_next`, `traffic_messages`, `disruption`. |
-| `config_flow.py` | Key (validated by a real `stop-monitoring` call), reauth, reconfigure, options, stop subentry flow (search, select, configure, reconfigure). A stop entered by id gets its lines from one `stop-monitoring` call. A stop sharing a quay with another is a duplicate. Reauth/reconfigure refuse another entry's key and reload once: the update listener reloads on a changed key, the flow only when the key is unchanged or the entry is not loaded. |
-| `diagnostics.py` | Entry, stops and data, key redacted. |
+| `api.py` | `PrimClient`, `QuotaTracker` and `OpenDataClient`. No Home Assistant import; takes the injected aiohttp session; raises `PrimAuthError` (401/403), `PrimRateLimitError` (429, with `api`, `retry_after`, `daily`), `PrimNotFoundError` (404), `PrimError` (anything else, transport, non-JSON). Every PRIM request goes through `QuotaTracker.slot(api, path)`: a token bucket and a concurrency cap per API, blocks per API. |
+| `parser.py` | SIRI Lite, Navitia and `disruptions_bulk` parsing. No Home Assistant import. Every field is read through `_text` / `_dicts` / `_get`; a malformed visit or message is skipped. |
+| `board.py` | Pure board helpers (gone, running, next departure, `next_status`, `traffic_status`). No Home Assistant import; shared by the coordinator, the sensors and the fuzz harness. |
+| `feed.py` | `DisruptionFeed`, one per Home Assistant instance (`hass.data[DATA_FEED]`): single-flight download of `disruptions_bulk` at the shortest message interval, decoded in the executor. |
+| `coordinator.py` | Two per entry. `DeparturesCoordinator` polls the quays that are due (4 at a time; every quay on `async_refresh` / `update_entity`), adaptive delay per quay from its next departure, stretched by the quota; recomputes the board every minute from the cache without a request; fetches line reference data (missing lines at once, all lines daily). `MessagesCoordinator` reads the feed, and falls back to Navitia per line only when `fallback_needed`. Builds a `StopData` per stop subentry. |
+| `issues.py` | `QuotaIssues`: repair issues `quota_low` and `quota_exhausted` per API, from the quota tracker. |
+| `entity.py` | Base entity; one `SERVICE` device per stop subentry, and the "PRIM API" device of the quota sensors. |
+| `sensor.py` / `binary_sensor.py` | `next_departure` (the cards' entity), `minutes_until_next`, `next_delay`, `next_status`, `traffic_status`, `traffic_messages`, `last_update` (diagnostic), `disruption`; `quota_*` per API (Navitia and bulk disabled by default). |
+| `config_flow.py` | Key (validated by a real `stop-monitoring` call), reauth, reconfigure, options (intervals, adaptive polling), stop subentry flow (search, select, configure, reconfigure). A stop entered by id gets its lines from one `stop-monitoring` call. A stop sharing a quay with another is a duplicate. Quay coordinates of the open data are saved as `quay_coords`. Reauth/reconfigure refuse another entry's key and reload once: the update listener reloads on a changed key, the flow only when the key is unchanged or the entry is not loaded. |
+| `diagnostics.py` | Entry, stops, data, polling, feed and quota; key and coordinates redacted. |
 
-`entry.runtime_data` is the `IdfMobiliteCoordinator`.
+`entry.runtime_data` is an `IdfMobiliteRuntime` (`departures`, `messages`,
+`quota`, `feed`).
 
 ## Invariants worth knowing
 
@@ -124,26 +130,39 @@ workflow waits for the required checks of that commit (and refuses a tag off
   unavailable) only when no quay has anything to show: first refresh, or every
   answer too old. `last_update` is the oldest answer shown. Only
   `stop-monitoring` in 401/403 raises `ConfigEntryAuthFailed`.
-- **A 429 pauses polling** for `RATE_LIMIT_PAUSE` (2 min), whichever PRIM
-  resource answered it; the board is rebuilt from the quays' last answers.
-- **Messages are secondary.** Each line has its own last attempt and error: a
-  failure (auth included, SIRI or Navitia) keeps that line's last messages,
-  adds `<line>: <error>` to `errors` and never fails the update or starts a
-  reauth. The cache is refiltered on `valid_until` every cycle. A 404 on
-  `general-message` falls back to Navitia, because PRIM has answered 404 there
-  for valid lines. Followed lines: the filter, else the stop's lines plus those
-  seen in its departures.
-- **Only line-level disruptions are messages.** Navitia `/line_reports` also
-  returns every disruption of the stops a line serves; the parser keeps those
-  the line links (`line_reports[].line.links`) or whose `impacted_objects`
-  are the line or one of its routes. A SIRI message naming only stops is
-  skipped. Equipment outages (lift, escalator) are never `perturbation`.
+- **A 429 blocks only its API.** `Retry-After` is honoured (1-60 s for a
+  per-second limit); a spent daily quota backs off 15 min, 30 min, 1 h, 2 h,
+  and is lifted by the first non-429 answer. Only the whitelisted
+  `x-ratelimit-*` / `ratelimit-reset` headers are read, never stored whole.
+  Requests are spaced by a token bucket per API: **never a burst** (a restart
+  once sent per-line Navitia calls at once and got 429s).
+- **Polling obeys the system options.** With `pref_disable_polling` nothing is
+  polled on a timer; `homeassistant.update_entity` polls every quay of the
+  entry (stop entities) or the messages (`traffic_messages`, `disruption`).
+  The minute tick only recomputes from the cache.
+- **Messages are secondary.** `general-message` is no longer polled: one
+  `disruptions_bulk` download serves every entry, stop and key. A feed failure
+  (auth included) keeps the last messages, adds `disruptions_bulk: <error>` to
+  `errors` and never fails the update or starts a reauth; a refused key is
+  skipped for 24 h. Navitia per line, rate-limited, only after 30 min without
+  a fresh feed. The cache is refiltered on `valid_until` every cycle.
+  Followed lines: the filter, else the stop's lines plus those seen in its
+  departures.
+- **Only line-level and own-stop disruptions are messages.** Navitia
+  `/line_reports` also returns every disruption of the stops a line serves;
+  the parser keeps those the line links (`line_reports[].line.links`) or whose
+  `impacted_objects` are the line or one of its routes. From the bulk feed, a
+  disruption is kept for a followed line, the network of a followed line, or
+  a monitored stop. Equipment outages (lift, escalator) are never
+  `perturbation`.
 - **Line reference data**: a line absent from `referentiel-des-lignes` is asked
   again only at the daily refresh; an open data failure is retried after
   15 min.
 - **Open data queries are built from user input** (`search_stops`): quotes and
   backslashes are dropped so the ODSQL literal cannot be closed, and line ids
   are kept only if alphanumeric.
+- **Quay coordinates are personal-ish data**: `quay_coords` is redacted
+  (`latitude`, `longitude`) in diagnostics and never logged.
 - **Large attributes are unrecorded** (`_unrecorded_attributes`): the board
   changes every minute.
 - **No real place tied to a person** in code, tests, docs or commits: tests use

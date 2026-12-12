@@ -36,6 +36,27 @@ actions:
         {{ state_attr('binary_sensor.gare_de_lyon_perturbation', 'titles') | join(' · ') }}
 ```
 
+## Relevés à la demande
+
+L'interrogation automatique étant désactivée (voir
+[Configuration](configuration.md#piloter-les-releves-par-automatisation)),
+relever les départs toutes les minutes en semaine de 7 h à 9 h seulement :
+
+```yaml
+triggers:
+  - trigger: time_pattern
+    minutes: "/1"
+conditions:
+  - condition: time
+    after: "07:00:00"
+    before: "09:00:00"
+    weekday: [mon, tue, wed, thu, fri]
+actions:
+  - action: homeassistant.update_entity
+    target:
+      entity_id: sensor.gare_de_lyon_prochain_depart
+```
+
 ## Tableau de bord
 
 Avec les [cartes IDFM](https://fiveelements.github.io/ha-idf-mobilite-cards/) :
