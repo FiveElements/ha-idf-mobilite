@@ -442,8 +442,14 @@ class RequestsTodaySensor(_RequestsSensor):
 
 
 class RequestsSavedSensor(_RequestsSensor):
-    """stop-monitoring requests saved today against a fixed poll."""
+    """stop-monitoring requests saved today against a fixed poll.
 
+    A measurement, not a total: during a sync the requests made can outgrow
+    the reference for a while, so the count saved goes down, which the
+    recorder refuses from a TOTAL_INCREASING sensor (it read a new cycle).
+    """
+
+    _attr_state_class = SensorStateClass.MEASUREMENT
     _unrecorded_attributes = frozenset({"baseline", "saved_percent"})
 
     @property
