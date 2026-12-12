@@ -7,7 +7,9 @@ d'Île-de-France Mobilités.
 
 L'intégration se configure entièrement depuis l'interface : une clé API, puis un
 **arrêt** par sous-entrée. Chaque arrêt devient un appareil avec ses entités ;
-un appareil « API PRIM » porte les capteurs de quota.
+un appareil « API PRIM » porte les capteurs de quota et la
+[synchronisation](configuration.md#synchronisation-situationnelle) : désactivée
+(aucune requête), permanente ou pour une durée.
 
 | Entité | État | Attributs utiles |
 | --- | --- | --- |
@@ -39,4 +41,6 @@ Les cartes Lovelace au style IDFM sont publiées à part :
 - un voyant (lumière, LED) qui change de couleur selon le temps restant ;
 - « il est temps de partir » d'après le temps de marche depuis la maison, avec
   le [blueprint d'alerte de départ](blueprints.md) ;
-- couper l'interrogation d'un arrêt la nuit pour économiser le quota.
+- couper l'interrogation d'un arrêt la nuit pour économiser le quota ;
+- ne synchroniser qu'au moment de partir, le reste du temps sans aucune
+  requête (voir l'[exemple du matin](exemples.md#synchroniser-le-matin-en-semaine)).

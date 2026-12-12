@@ -16,6 +16,18 @@
   `Retry-After` de PRIM est respecté), le tableau reste affiché. Voir
   [Quotas](#quotas).
 
+## Rien n'est actualisé
+
+La [synchronisation](configuration.md#synchronisation-situationnelle) de la clé
+est peut-être désactivée : liste « Synchronisation » de l'appareil « API PRIM »
+sur « Désactivée », attribut `sync_mode` à `off`, niveau de collecte
+« Suspendu » avec la raison `sync_off`. C'est voulu : aucune requête n'est
+envoyée, `idf_mobilite.refresh` est refusé (`sync_disabled`) et aucun
+événement n'est émis. Choisir « Permanente », appuyer sur « Activer la
+synchronisation » ou appeler `idf_mobilite.activate`. Une synchronisation
+« Pour une durée » se désactive seule à l'heure donnée par « Fin de
+synchronisation ».
+
 ## Aucun départ
 
 Certains arrêts ne publient pas de temps réel à toute heure (nuit, ligne non
@@ -50,8 +62,11 @@ API (ceux de Navitia et de l'info trafic réseau sont désactivés par défaut).
   nombre de quais ou allonger les intervalles dans les options. Elle disparaît
   au-delà de 20 %.
 - **Réparation « Laisser l'intégration choisir quand interroger PRIM »** : proposée à une entrée
-  dont l'interrogation est désactivée et pilotée par automatisation. La
-  corriger choisit un mode et une zone de présence et réactive l'interrogation.
+  dont l'interrogation est désactivée et pilotée par automatisation (au moins
+  30 relevés effectivement envoyés sur 3 jours en une semaine). La corriger
+  propose soit de désactiver la synchronisation (à activer ensuite au moment
+  des trajets), soit de choisir un mode et une zone de présence ; les deux
+  réactivent l'interrogation.
 - **Réparation « Quota PRIM épuisé »** : PRIM refuse l'API jusqu'au
   renouvellement ; l'intégration réessaie après 15 min, 30 min, 1 h puis 2 h,
   et les autres API continuent.
@@ -71,6 +86,8 @@ Le capteur « Niveau de collecte » de l'arrêt (diagnostic) dit pourquoi
 - `quota` : le quota du jour ne tiendrait pas, les niveaux bas sont suspendus
   ou allongés (voir [Quotas](#quotas)).
 - `switch` : l'interrupteur « Interrogation » de l'arrêt est coupé.
+- `sync_off` : la synchronisation de la clé est désactivée (voir
+  [Rien n'est actualisé](#rien-nest-actualise)).
 - `manual` : l'interrogation est désactivée dans les options système ; seuls
   `update_entity` et `refresh` relèvent.
 
@@ -83,7 +100,9 @@ le plan de chaque quai et un résumé des signaux (jamais qui est où).
 
 L'info trafic vient d'un flux réseau unique (`disruptions_bulk`). S'il échoue,
 l'erreur figure dans `errors` de « Prochain départ » (`disruptions_bulk: …`) et
-les derniers messages restent affichés ; au-delà de 30 min sans flux,
+les derniers messages restent affichés ; un flux qui n'a pas été relu depuis
+plus de 30 min alors que la synchronisation est active ajoute
+`disruptions_bulk: stale` ; au-delà de 30 min sans flux,
 l'intégration interroge Navitia `line_reports` ligne par ligne, à débit limité.
 Une clé refusée par ce flux ou par Navitia (401/403) ne déclenche pas de
 ré-authentification : seul `stop-monitoring` en décide. Les diagnostics
@@ -113,6 +132,10 @@ est masquée, mais les noms d'arrêts y figurent.
 - Origine du trajet à pied : une zone, pas une personne qui se déplace.
 - Après un redémarrage, un événement `leave_soon` en cours n'est pas réémis
   (l'état courant sert de référence).
+- Une surveillance (`watch`) en cours ne survit pas à un redémarrage ; une
+  synchronisation pour une durée, si.
+- Ajouter ou reconfigurer un arrêt interroge PRIM et l'open data même quand la
+  synchronisation est désactivée : c'est une action explicite.
 - Les messages trafic concernent une ligne ou un arrêt suivi, pas un quai précis.
 - Le compte à rebours des entités est recalculé chaque minute ; les cartes le
   recalculent côté navigateur à la seconde.

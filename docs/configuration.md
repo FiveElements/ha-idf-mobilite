@@ -94,6 +94,54 @@ tiendra pas la journée. Sans interrogation adaptative, multipliez le nombre de
 quais par le nombre de relevés quotidiens (1 440 à 60 s) pour vérifier qu'il
 tient.
 
+## Synchronisation situationnelle
+
+L'intégration sert surtout **au moment de partir**. Le reste du temps, elle
+peut ne rien demander du tout à PRIM. Trois entités de l'appareil « API PRIM »
+de la clé règlent cela :
+
+| Entité | Rôle |
+| --- | --- |
+| **Synchronisation** (liste) | `Désactivée`, `Permanente` ou `Pour une durée`. |
+| **Durée de synchronisation** (nombre, configuration) | Durée appliquée par le bouton et par le choix « Pour une durée » : 90 min par défaut, de 5 à 720 min. |
+| **Activer la synchronisation** (bouton) | Synchronise pour la durée réglée, à partir de maintenant. |
+| **Fin de synchronisation** (horodatage) | Heure à laquelle une synchronisation pour une durée se désactive ; vide sinon. |
+
+- **Permanente** : le fonctionnement habituel, réglé par la [collecte
+  intelligente](#collecte-intelligente). C'est le mode d'une entrée existante
+  après la mise à jour.
+- **Pour une durée** : chaque arrêt est chaud jusqu'à l'heure de fin (sauf un
+  arrêt dont l'interrupteur « Interrogation » est coupé), puis la
+  synchronisation se désactive seule. Appuyer sur le bouton pendant une
+  synchronisation en cours ne la raccourcit jamais et ne rétrograde pas une
+  synchronisation permanente.
+- **Désactivée** : **aucune requête**, ni PRIM (départs, flux trafic, Navitia),
+  ni open data (référentiel des lignes, coordonnées des quais), y compris au
+  redémarrage de Home Assistant et au rechargement de l'entrée. Les départs
+  déjà connus restent affichés et recalculés chaque minute jusqu'à ce qu'ils
+  soient passés ; les messages trafic gardent leur dernier état. Les arrêts
+  sont « Suspendus » (raison `sync_off`), `homeassistant.update_entity` ne
+  relève rien, [`idf_mobilite.refresh`](actions.md#idf_mobiliterefresh) est
+  refusé (`sync_disabled`) et aucun événement n'est émis.
+
+Le mode, l'heure de fin et la durée sont enregistrés aussitôt
+(`.storage/idf_mobilite.<entrée>.sync`) et lus **avant** le premier relevé : une
+entrée désactivée ne coûte aucune requête au démarrage, une synchronisation
+pour une durée reprend jusqu'à son heure de fin, et une heure de fin passée
+pendant l'arrêt de Home Assistant donne une synchronisation désactivée.
+
+À la reprise, les arrêts actifs sont relevés tout de suite (4 quais à la fois,
+jamais en rafale) et l'info trafic est relue. Les événements reprennent sur ces
+données fraîches : une perturbation commencée pendant la désactivation est
+annoncée (`disruption_started`), pas un départ manqué pendant ce temps.
+
+Piloter la synchronisation par automatisation : les actions
+[`idf_mobilite.activate`](actions.md#idf_mobiliteactivate) et
+[`idf_mobilite.deactivate`](actions.md#idf_mobilitedeactivate), le blueprint
+[Synchro trajet IDF](blueprints.md#synchro-trajet-idf), ou un choix de la liste
+« Synchronisation » (`select.select_option`). Voir aussi l'[exemple du
+matin](exemples.md#synchroniser-le-matin-en-semaine).
+
 ## Collecte intelligente
 
 Chaque arrêt a un **niveau de collecte**, recalculé à chaque plan à partir de
@@ -104,7 +152,7 @@ signaux de la maison, sans aucune requête :
 | Chaud | trajet en cours ou imminent | intervalle Départs, 90 s au moins | intervalle Départs | moitié de l'intervalle Départs, 30 s au moins |
 | Tiède | quelqu'un est dans la zone de présence, habitude moyenne, arrêt lu par une automatisation | 5 min | 2 min | 1 min |
 | Froid | aucun signal actif | 15 min | 15 min | 5 min |
-| Suspendu | interrupteur « Interrogation » coupé ; en mode économe, personne dans la zone de présence et aucune habitude proche | jamais | jamais | jamais |
+| Suspendu | synchronisation désactivée ; interrupteur « Interrogation » coupé ; en mode économe, personne dans la zone de présence et aucune habitude proche | jamais | jamais | jamais |
 | À la demande | interrogation désactivée dans les options système | sur demande | sur demande | sur demande |
 
 Un arrêt **sans aucun signal configuré** (ni entité de demande, ni zone de
@@ -117,24 +165,29 @@ synchroniser les quais.
 Les signaux, du plus fort au plus faible (la première règle qui s'applique
 décide) :
 
-1. **Interrupteur « Interrogation » coupé** : suspendu, rien ne le rallume.
-2. **Demande explicite** (`homeassistant.update_entity` sur une entité de
+1. **Synchronisation désactivée** : tous les arrêts de la clé sont suspendus
+   (raison `sync_off`).
+2. **Interrupteur « Interrogation » coupé** : suspendu, rien ne le rallume, pas
+   même une demande explicite ou une surveillance.
+3. **Synchronisation pour une durée** : chaud jusqu'à l'heure de fin (raison
+   `sync`).
+4. **Demande explicite** (`homeassistant.update_entity` sur une entité de
    l'arrêt, [`idf_mobilite.refresh`](actions.md#idf_mobiliterefresh) avec
    `device_id`) : relevé tout de suite, puis chaud 5 min (10 min en réactif).
-3. **Surveillance** ([`idf_mobilite.watch`](actions.md#idf_mobilitewatch)) :
+5. **Surveillance** ([`idf_mobilite.watch`](actions.md#idf_mobilitewatch)) :
    chaud pendant la durée demandée.
-4. **Entités de demande** de l'arrêt (section « Collecte intelligente » de
+6. **Entités de demande** de l'arrêt (section « Collecte intelligente » de
    l'arrêt) : planning, interrupteur, `input_boolean`, capteur binaire,
    calendrier ou minuteur. Tant que l'une est active (`on`, minuteur
    `active`), l'arrêt est chaud. Une entité indisponible compte comme
    inactive. Contrairement à l'interrupteur « Interrogation », une entité de
    demande éteinte ne coupe pas l'arrêt : il redevient tiède ou froid.
-5. **Habitude** apprise (voir plus bas) : chaud à l'heure habituelle, et à
+7. **Habitude** apprise (voir plus bas) : chaud à l'heure habituelle, et à
    l'avance (au moins le temps de marche + 5 min).
-6. **Présence** : quelqu'un dans la zone de présence de l'arrêt (sinon la zone
+8. **Présence** : quelqu'un dans la zone de présence de l'arrêt (sinon la zone
    par défaut des options) → tiède. La zone est ignorée tant qu'aucune
    personne (`person.*`) n'a d'état connu.
-7. **Automatisation** activée qui lit une entité ou l'appareil de l'arrêt :
+9. **Automatisation** activée qui lit une entité ou l'appareil de l'arrêt :
    tiède au moins.
 
 Le capteur « Niveau de collecte » de l'arrêt (diagnostic) montre le niveau, sa
@@ -151,7 +204,8 @@ suspendus.
 Garanties inchangées : jamais de rafale (4 relevés au plus par réveil, les
 autres étalés), une réponse 429 ne bloque que son API, un quai en erreur ne
 vide pas le tableau, `update_entity` relève toujours (sauf moins de 20 s
-après le relevé précédent du même quai). Quand le quota journalier ne tiendrait
+après le relevé précédent du même quai, un arrêt coupé ou une synchronisation
+désactivée). Quand le quota journalier ne tiendrait
 pas, les niveaux sont dégradés dans l'ordre : froid suspendu, tiède allongé,
 chaud allongé (3 min au plus), tiède suspendu, puis tout est étiré.
 
@@ -176,7 +230,10 @@ les habitudes d'un arrêt ou de tous ; désactiver l'option efface le fichier.
 Les tableaux sont enregistrés (`.storage/idf_mobilite.<entrée>.collector`,
 toutes les 2 min au plus et à l'arrêt) et réaffichés au redémarrage s'ils ont
 moins de 30 min (fraîcheur `restored`) : pas de rafale de requêtes au
-démarrage, chaque quai reprend son propre calendrier, étalé sur 30 s.
+démarrage, chaque quai reprend son propre calendrier, étalé sur 30 s. Avec
+l'interrogation désactivée dans les options système, un tableau réaffiché n'est
+pas relevé au démarrage : il attend la première demande. Avec la
+synchronisation désactivée, rien n'est relevé.
 
 ### Non proposé : signal des tableaux de bord affichés
 
@@ -193,8 +250,9 @@ arrête ses relevés sans toucher aux autres arrêts : ses départs restent
 affichés jusqu'à ce qu'ils soient passés, ses entités restent disponibles,
 l'attribut `polling` passe à `false` et l'arrêt n'émet plus d'événement.
 L'état est conservé au redémarrage et lu **avant** le premier relevé : un arrêt
-coupé ne coûte aucune requête au démarrage. Rallumé, l'arrêt est relevé
-aussitôt. Usage : couper les arrêts la nuit ou le week-end par automatisation
+coupé ne coûte aucune requête au démarrage. Rallumé, cet arrêt seul est relevé
+aussitôt (rien si la synchronisation est désactivée). Ni une demande explicite
+(`update_entity`, `refresh`) ni une surveillance ne relèvent un arrêt coupé. Usage : couper les arrêts la nuit ou le week-end par automatisation
 (voir les [exemples](exemples.md#couper-un-arret-la-nuit)).
 
 ## Piloter les relevés par automatisation
@@ -202,13 +260,16 @@ aussitôt. Usage : couper les arrêts la nuit ou le week-end par automatisation
 Menu ⋮ de l'entrée → *Options système* → décocher **Activer l'interrogation**
 arrête tous les relevés automatiques (l'attribut `polling` passe à `false`).
 Une automatisation décide alors quand relever, par exemple seulement le matin
-en semaine (voir les [exemples](exemples.md#releves-a-la-demande)) :
+en semaine. La [synchronisation situationnelle](#synchronisation-situationnelle)
+fait le plus souvent mieux : elle coupe aussi l'info trafic et l'open data, et
+garde la collecte intelligente pendant le trajet. En interrogation désactivée :
 
 - `homeassistant.update_entity` sur une entité d'arrêt relève tous les quais de
   l'entrée (en mode actif, seulement ceux de l'arrêt) ;
 - sur « Messages trafic » ou « Perturbation », il relève l'info trafic ;
 - l'action [`idf_mobilite.refresh`](actions.md#idf_mobiliterefresh) relève
-  tout, avec un délai minimal de 20 s entre deux relevés.
+  tout, avec un délai minimal de 20 s entre deux relevés ;
+- une demande sur les départs relit aussi l'info trafic quand elle est due.
 
 Le prochain départ et les minutes restantes continuent d'être recalculés chaque
 minute à partir du dernier relevé. Le niveau de collecte de chaque arrêt est
@@ -217,6 +278,8 @@ alors « À la demande ».
 La collecte intelligente fait souvent le même travail sans automatisation : une
 entité de demande (planning des trajets) ou une zone de présence par arrêt.
 Quand une entrée en interrogation désactivée reçoit au moins 30 demandes sur
-3 jours différents en une semaine, une **réparation** le propose : la corriger
-choisit un mode de collecte et une zone de présence, puis réactive
-l'interrogation. L'ignorer ne change rien.
+3 jours différents en une semaine (seuls les relevés effectivement envoyés
+comptent), une **réparation** le propose. La corriger offre deux choix :
+désactiver la synchronisation (puis l'activer par automatisation au moment des
+trajets), ou choisir un mode de collecte et une zone de présence ; les deux
+réactivent l'interrogation. L'ignorer ne change rien.

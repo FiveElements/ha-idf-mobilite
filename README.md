@@ -46,6 +46,13 @@ de tous les arrêts et l'info trafic de tout le réseau tient en une seule requ�
 | `switch.<arrêt>_interrogation` (configuration) | `off` : l'arrêt n'est plus interrogé | |
 | `sensor.<arrêt>_niveau_de_collecte` (diagnostic) | `hot`, `warm`, `cold`, `suspended`, `manual` | `reason`, `interval`, `next_poll`, `freshness` |
 
+- **Synchronisation situationnelle**, sur l'appareil « API PRIM » : désactivée
+  (**aucune requête** PRIM ni open data, redémarrage compris), permanente, ou
+  pour une durée (bouton « Activer la synchronisation », 90 min par défaut,
+  puis désactivation automatique) ; actions `idf_mobilite.activate` /
+  `idf_mobilite.deactivate` et blueprint « Synchro trajet IDF » pour
+  synchroniser seulement pendant les trajets.
+
 - **Trajet à pied** : distance et temps de marche depuis la maison (ou une
   autre zone), prochain départ atteignable, heure de départ conseillée,
   « Partir dans » et « Il est temps de partir », calculés dans Home Assistant
@@ -54,9 +61,10 @@ de tous les arrêts et l'info trafic de tout le réseau tient en une seule requ�
   retardé, départ bientôt / il est temps de partir ; **interrupteur
   d'interrogation** par arrêt (économiser le quota la nuit).
 - **Actions** `idf_mobilite.get_departures` (depuis le cache, sans requête),
-  `idf_mobilite.refresh` (bornée, par arrêt ou pour tout), `idf_mobilite.watch`
-  et `idf_mobilite.reset_learning` ; deux **blueprints** d'alerte (départ à
-  pied, perturbation avant le trajet).
+  `idf_mobilite.refresh` (bornée, par arrêt ou pour tout), `idf_mobilite.watch`,
+  `idf_mobilite.reset_learning`, `idf_mobilite.activate` et
+  `idf_mobilite.deactivate` ; trois **blueprints** (alerte de départ à pied,
+  perturbation avant le trajet, synchro trajet).
 - **Départs fusionnés** sur plusieurs quais, triés, dédoublonnés, enrichis du nom
   officiel, du mode et des **couleurs de ligne** (référentiel IDFM, cache 24 h).
 - **Temps réel ou théorique** distingué (`realtime`), **retard** en minutes,

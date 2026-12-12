@@ -120,18 +120,28 @@ workflow waits for the required checks of that commit (and refuses a tag off
 | `demand.py` | `DemandTracker`, one per entry (`runtime_data.demand`): demand entities, presence zones (unknown while no person is tracked), automations reading a stop (cached 10 min, reset on `automation_reloaded`), `watch`, habit learning and its Store (`idf_mobilite.<entry>.habits`), the `collector_migration_<entry>` repair for passive entries. |
 | `repairs.py` | Fix flow of `collector_migration`: mode and presence zone, then `pref_disable_polling=False`. |
 | `coordinator.py` | Two per entry. `DeparturesCoordinator` runs the collector plan (signals from `demand`, poll, `reschedule`, `update_interval` = next wake-up), restores boards younger than 30 min from `idf_mobilite.<entry>.collector` at start-up; `async_request_stops` polls the quays of the stops asked (every quay of the entry in passive mode), 20 s cooldown per quay; recomputes the board every minute from the cache without a request; fetches line reference data (missing lines at once, all lines daily). `MessagesCoordinator` reads the feed, and falls back to Navitia per line only when `fallback_needed`. Builds a `StopData` per stop subentry. |
+| `sync.py` | `SyncController`, one per entry (`runtime_data.sync`): the situational sync, `off` / `on` / `timed`. Mode, end and duration live in `Store` `idf_mobilite.<entry_id>.sync`, saved at once and loaded **before** the first refresh; an unreadable store gives `on` (existing entries), an end already passed gives `off`. A point-in-time timer ends `timed`. Applies the mode to the departures coordinator and collector (`sync_off` suspends every stop, `sync_until` keeps them hot), the messages coordinator and `feed.set_active`; on resume, marks the active quays and refreshes the messages. Driven by `select.py` (mode), `number.py` (duration), `button.py` (start for the duration), the `sync_until` sensor and the actions `activate` / `deactivate`. |
 | `issues.py` | `QuotaIssues`: repair issues `quota_low` and `quota_exhausted` per API, from the quota tracker. |
 | `entity.py` | Base entity; one `SERVICE` device per stop subentry, and the "PRIM API" device of the quota sensors. |
-| `sensor.py` / `binary_sensor.py` | `next_departure` (the cards' entity), `minutes_until_next`, `next_delay`, `next_status`, `traffic_status`, `traffic_messages`, `last_update` (diagnostic), `disruption`; `quota_*` per API (Navitia and bulk disabled by default). |
+| `sensor.py` / `binary_sensor.py` / `select.py` / `number.py` / `button.py` | `next_departure` (the cards' entity), `minutes_until_next`, `next_delay`, `next_status`, `traffic_status`, `traffic_messages`, `last_update` (diagnostic), `disruption`; `quota_*` per API (Navitia and bulk disabled by default); on the PRIM API device, `sync_mode` (select), `sync_duration` (number), `sync_activate` (button), `sync_until` (sensor). `sync_mode` / `sync_until` are also `next_departure` attributes (contract v1 additions). |
 | `config_flow.py` | Key (validated by a real `stop-monitoring` call), reauth, reconfigure, options (intervals, adaptive polling), stop subentry flow (search, select, configure, reconfigure). A stop entered by id gets its lines from one `stop-monitoring` call. A stop sharing a quay with another is a duplicate. Quay coordinates of the open data are saved as `quay_coords`. Reauth/reconfigure refuse another entry's key and reload once: the update listener reloads on a changed key, the flow only when the key is unchanged or the entry is not loaded. |
 | `diagnostics.py` | Entry, stops, data, polling, feed and quota; key and coordinates redacted. |
 
 `entry.runtime_data` is an `IdfMobiliteRuntime` (`departures`, `messages`,
-`quota`, `feed`, `demand`). Entry version 1.2: the migration from 1.1 adds
+`quota`, `feed`, `demand`, `sync`). Entry version 1.2: the migration from 1.1 adds
 `collection_mode` balanced, `learning` on and an empty `default_presence_zone`,
 so a migrated entry polls exactly as before.
 
 ## Invariants worth knowing
+
+- **Sync off = zero requests** (synchro off = zéro requête): with the sync
+  `off`, nothing goes to PRIM (stop-monitoring, disruptions_bulk, Navitia) or
+  the open data (line reference, quay coordinates), timers, `update_entity`,
+  `watch` without a sync, switch toggles, restart and reload included; `refresh`
+  raises `sync_disabled`. Events are frozen while off and, after a resume,
+  wait for departures and messages fetched since. Only the config flow (an
+  explicit user action) still probes. `tests/test_sync.py` checks it with the
+  request counters of `FakeServers`; keep it that way.
 
 - **The API key travels in the `apikey` header only**, never in a URL, a log
   line or an exception message; error messages carry the resource and the

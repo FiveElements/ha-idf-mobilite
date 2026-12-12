@@ -11,12 +11,14 @@
 | `collector.py` | Collecte intelligente sans requête : niveau de chaque arrêt d'après ses signaux, intervalle de chaque quai (mode, interrogation adaptative, ±10 %), plan d'un réveil (4 relevés au plus), dégradation selon le quota, compteurs du jour, sauvegarde des tableaux. Aucun import Home Assistant. |
 | `habits.py` | Habitudes par quart d'heure de la semaine (décroissance 28 jours), rien d'autre que des indices, des poids et des dates. Aucun import Home Assistant. |
 | `demand.py` | Signaux de la maison : entités de demande, zones de présence, automatisations qui lisent un arrêt, surveillance (`watch`), apprentissage des habitudes, réparation proposée aux entrées en interrogation désactivée. |
-| `repairs.py` | Correction de la réparation « collecte intelligente » : mode, zone de présence, interrogation réactivée. |
+| `sync.py` | Synchronisation situationnelle : mode (`off`, `on`, `timed`), heure de fin et durée enregistrés aussitôt et lus avant le premier relevé, minuterie de fin, reprise (relevé des arrêts actifs, info trafic relue). Désactivée : aucune requête PRIM ni open data. |
+| `repairs.py` | Correction de la réparation « collecte intelligente » : désactiver la synchronisation, ou choisir un mode et une zone de présence ; l'interrogation est réactivée. |
 | `coordinator.py` | Deux coordinateurs par entrée : départs (exécute le plan du collecteur, recalcul chaque minute, tableaux restaurés au démarrage, référentiel des lignes 24 h) et messages (flux réseau à l'intervalle du niveau le plus haut, repli Navitia). |
 | `issues.py` | Réparations « quota bientôt épuisé » et « quota épuisé ». |
 | `entity.py` | Un appareil de service par sous-entrée d'arrêt, et l'appareil « API PRIM ». |
 | `sensor.py`, `binary_sensor.py`, `event.py`, `switch.py` | Les entités d'un arrêt (dont l'entité d'événements et l'interrupteur d'interrogation) et les capteurs de quota. |
-| `services.py` | Actions `get_departures` (depuis le cache), `refresh` (délai minimal, pause de quota, par arrêt), `watch` et `reset_learning`. |
+| `select.py`, `number.py`, `button.py` | Les entités de synchronisation de l'appareil « API PRIM » (avec le capteur « Fin de synchronisation »). |
+| `services.py` | Actions `get_departures` (depuis le cache), `refresh` (délai minimal, pause de quota, par arrêt, erreur en cas d'échec), `watch`, `reset_learning` (administrateurs), `activate` et `deactivate`. |
 | `config_flow.py` | Clé, ré-authentification, reconfiguration, options (dont le mode de collecte), sous-entrées d'arrêt (dont les sections « Trajet à pied » et « Collecte intelligente », et le remplacement d'une zone muette par ses quais). |
 | `diagnostics.py` | Diagnostics, clé, coordonnées et distance à pied masquées. |
 
@@ -28,6 +30,8 @@ flowchart LR
   F --> M[Coordinateur messages]
   OD[(Open data IDFM)] -->|referentiel-des-lignes, arrets-lignes| D
   H[Signaux de la maison] --> C[Collecteur]
+  SY[Synchronisation] -->|off : aucune requête| C
+  SY --> F
   C -->|plan| D
   M --> D
   D --> S1[Prochain départ]
@@ -40,4 +44,5 @@ flowchart LR
 
 Toutes les requêtes PRIM passent par le `QuotaTracker` de l'entrée : un seau à
 jetons par API espace les requêtes (jamais de rafale), et une réponse 429 ne
-bloque que l'API qui l'a reçue.
+bloque que l'API qui l'a reçue. Synchronisation désactivée, aucune requête ne
+part : ni plan de relevé, ni flux réseau pour cette entrée, ni open data.
