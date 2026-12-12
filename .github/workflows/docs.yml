@@ -11,7 +11,9 @@ permissions:
 
 concurrency:
   group: docs-${{ github.ref }}
-  cancel-in-progress: true
+  # A newer push supersedes a PR run, but never a run on main: release.yml
+  # needs every required check of the tagged commit, and a cancelled one fails.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   build:
@@ -28,7 +30,11 @@ jobs:
   deploy:
     name: Publish Material for MkDocs
     needs: build
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    # workflow_dispatch: the auto-merge workflow dispatches this run, since its
+    # merge (GITHUB_TOKEN) triggers no push.
+    if: >-
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+      github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       # gh-deploy pushes the built site to the gh-pages branch.

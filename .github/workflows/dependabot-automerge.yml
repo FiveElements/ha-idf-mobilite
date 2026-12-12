@@ -3,9 +3,17 @@ name: Dependabot auto-merge
 # Runs after each PR workflow finishes rather than relying on GitHub's native
 # auto-merge: that waits only for the checks branch protection lists, and a job
 # added since (a new matrix row, a new workflow) would not hold the merge.
+#
+# A merge made with GITHUB_TOKEN, native auto-merge armed with it included,
+# triggers no push workflow: main would get a commit without checks, which
+# release.yml then refuses to tag. workflow_dispatch is the exception GitHub
+# makes for GITHUB_TOKEN, so after merging this job dispatches the push
+# workflows on main itself.
+#
+# Major updates (labelled by dependabot-metadata.yml) are left for a human.
 on:
   workflow_run:
-    workflows: [CI, Validate, CodeQL, Docs]
+    workflows: [CI, Validate, CodeQL, Docs, Dependabot metadata]
     types: [completed]
 
 permissions:
@@ -22,6 +30,9 @@ jobs:
       contents: write
       pull-requests: write
       checks: read
+      statuses: read
+      # Dispatching the push workflows on main after the merge.
+      actions: write
     # The actor, not the PR author: a human pushing onto a Dependabot branch
     # makes the next run theirs, and that change deserves a review.
     if: >-
@@ -50,13 +61,34 @@ jobs:
           if [ -n "$failed" ]; then
             echo "Not merging:"; echo "$failed"; exit 0
           fi
+          # Commit statuses (an external service) are not check runs.
+          status=$(gh api "repos/$REPO/commits/$SHA/status" \
+            --jq '"\(.state) \(.total_count)"')
+          case "$status" in
+            "success "*|"pending 0") ;;
+            *) echo "Commit status: $status"; exit 0 ;;
+          esac
           pr=$(gh pr list --repo "$REPO" --head "$BRANCH" --state open \
-            --json number,author \
-            --jq '.[] | select(.author.login == "app/dependabot") | .number')
+            --json number,author,labels \
+            --jq '.[] | select(.author.login == "app/dependabot")
+                  | "\(.number) \([.labels[].name] | index("major-update") != null)"')
           if [ -z "$pr" ]; then
             echo "No open Dependabot PR for $BRANCH"; exit 0
           fi
+          read -r number major <<< "$pr"
+          if [ "$major" = true ]; then
+            echo "Major update: left for review"; exit 0
+          fi
           # --match-head-commit refuses if Dependabot rebased after these checks
           # ran; the new commit gets its own runs and its own merge attempt.
-          gh pr merge "$pr" --repo "$REPO" --squash --delete-branch \
-            --match-head-commit "$SHA"
+          if ! gh pr merge "$number" --repo "$REPO" --squash --delete-branch \
+            --match-head-commit "$SHA"; then
+            # Two workflows finishing together both see every check green;
+            # the second finds the PR merged already, which is no failure.
+            state=$(gh pr view "$number" --repo "$REPO" --json state --jq .state)
+            if [ "$state" = MERGED ]; then echo "Merged by a concurrent run"; exit 0; fi
+            exit 1
+          fi
+          for workflow in ci.yml validate.yml codeql.yml docs.yml; do
+            gh workflow run "$workflow" --repo "$REPO" --ref main
+          done

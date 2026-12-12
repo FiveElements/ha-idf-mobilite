@@ -8,6 +8,8 @@ set -euo pipefail
 
 if [ "${HA_IDF_MOBILITE_LOCK_IN_DOCKER:-}" != 1 ]; then
   cd "$(dirname "$0")/.."
+  # Git Bash on Windows rewrites /src and /root/... into Windows paths.
+  export MSYS_NO_PATHCONV=1
   exec docker run --rm -e HA_IDF_MOBILITE_LOCK_IN_DOCKER=1 \
     -v "$PWD:/src" -v ha-idf-mobilite-pip:/root/.cache/pip -w /src \
     python:3.14-bookworm bash scripts/lock.sh

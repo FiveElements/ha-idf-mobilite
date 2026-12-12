@@ -23,14 +23,15 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      # A tag on a red or unmerged commit would go straight to HACS users. These are the
-      # required checks that run on a push to main (Build only runs on PRs).
+      # A tag on a red or unmerged commit would go straight to HACS users. These are
+      # all the checks branch protection requires; each also runs on main (Build in
+      # docs.yml), on a push or dispatched after a Dependabot merge.
       - name: Require main and green checks on the tagged commit
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           SHA: ${{ github.sha }}
-          REQUIRED: '["Ruff","Tests","Fuzz","hassfest","HACS","Analyze (python)","Analyze (actions)"]'
+          REQUIRED: '["Ruff","Tests","Fuzz","hassfest","HACS","Analyze (python)","Analyze (actions)","Build"]'
         run: |
           if ! git merge-base --is-ancestor "$SHA" origin/main; then
             echo "::error::$GITHUB_REF_NAME is not on main"; exit 1
