@@ -396,6 +396,29 @@ async def test_sync_with_polling_disabled(
     assert level == ("manual" if passive else "hot")
 
 
+async def test_mode_change_shows_on_the_board_at_once(
+    hass: HomeAssistant, servers: FakeServers
+) -> None:
+    """Switching on and timed re-renders the board now, not at the tick."""
+    assert await async_setup_component(hass, "homeassistant", {})
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_API_KEY: API_KEY},
+        subentries_data=[stop_subentry()],
+        pref_disable_polling=True,
+    )
+    await _setup(hass, entry)
+    assert hass.states.get(NEXT).attributes["sync_mode"] == "on"
+    await _select(hass, entry, "timed")
+    attrs = hass.states.get(NEXT).attributes
+    assert attrs["sync_mode"] == "timed"
+    assert attrs["sync_until"] is not None
+    await _select(hass, entry, "on")
+    attrs = hass.states.get(NEXT).attributes
+    assert attrs["sync_mode"] == "on"
+    assert attrs["sync_until"] is None
+
+
 async def test_feed_never_downloaded_with_a_key_asleep(
     hass: HomeAssistant, servers: FakeServers, freezer: FrozenDateTimeFactory
 ) -> None:

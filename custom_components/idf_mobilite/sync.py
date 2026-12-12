@@ -177,8 +177,10 @@ class SyncController:
         elif self.active:
             # on <-> timed: the levels change, the next poll may come sooner.
             await departures.async_replan()
-        else:
-            departures.async_rerender()
+        # The boards carry sync_mode and sync_until: re-render them now from
+        # the cache (no request), or the cards show the old mode until the
+        # minute tick, the replan doing nothing in passive mode.
+        departures.async_rerender()
         self._notify()
 
     async def async_set_duration(self, minutes: int) -> None:
