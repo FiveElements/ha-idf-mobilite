@@ -432,7 +432,7 @@ def _navitia_impacts_line(disruption: dict[str, Any], line_id: str) -> bool | No
     if not objects:
         return None
     for obj in objects:
-        kind = obj.get("embedded_type")
+        kind = _text(obj.get("embedded_type"))
         if kind not in _NAVITIA_LINE_TYPES:
             continue
         refs = [_text(obj.get("id")), _text(_get(obj.get("line"), "id"))]

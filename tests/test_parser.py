@@ -503,6 +503,16 @@ def test_navitia_without_line_reports_uses_impacted_objects() -> None:
     assert [m["text"] for m in msgs] == ["Ligne coupée"]
 
 
+def test_navitia_malformed_impacted_objects() -> None:
+    # Found by the fuzzer: an unhashable embedded_type.
+    payload = {
+        "disruptions": [_disruption("i1", "x", {"embedded_type": ["line"], "id": 1})]
+    }
+    # A wrapped "line" still reads as the line.
+    [msg] = parser.parse_navitia_line_reports(payload, NOW, "C09002")
+    assert msg["lines"] == ["C09002"]
+
+
 def test_navitia_equipment_is_not_blocking() -> None:
     payload = {
         "disruptions": [
