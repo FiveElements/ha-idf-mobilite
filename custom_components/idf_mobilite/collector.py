@@ -589,11 +589,13 @@ class Collector:
         quay: QuayState,
         first_useful: Mapping[str, Mapping[str, timedelta | None]],
         now: datetime,
+        *,
+        with_anchors: bool = True,
     ) -> tuple[timedelta | None, bool]:
         """Return the wait after a poll of a quay, and whether an anchor set it.
 
         The shortest over the stops following it; None when all are
-        suspended.
+        suspended. Without anchors: the steady interval, for a rate.
         """
         best: timedelta | None = None
         anchored = False
@@ -613,7 +615,7 @@ class Collector:
                 delay = min(delay, max(EMPTY_HOT_DELAY, base))
             delay = min(delay * self._uniform, MAX_PLANNED_AGE)
             stop_anchored = False
-            if _RANK[decision.interest] >= _RANK[Interest.WARM]:
+            if with_anchors and _RANK[decision.interest] >= _RANK[Interest.WARM]:
                 for anchor in anchors(sig):
                     if anchor - now > timedelta() and anchor - now < delay:
                         delay, stop_anchored = anchor - now, True
@@ -651,7 +653,9 @@ class Collector:
         """Return the requests per hour the current levels plan."""
         total = 0.0
         for quay in self._quays.values():
-            delay, _ = self._delay(quay, first_useful, now)
+            # An anchor is a single poll: a leave time a second away must not
+            # read as 3600 requests an hour and suspend every stop for quota.
+            delay, _ = self._delay(quay, first_useful, now, with_anchors=False)
             if delay is not None and delay > timedelta():
                 total += 3600 / max(delay.total_seconds(), 1)
         return total

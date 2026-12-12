@@ -67,8 +67,17 @@ L'entité `event.<arrêt>_evenements` émet :
 | `disruption_ended` | elle disparaît (pas pendant une panne de l'info trafic) | `message_id`, `lines`, `line_names`, `title` |
 | `departure_cancelled` | un départ de l'heure à venir est supprimé, une fois par course | `journey_ref`, `line_id`, `line`, `destination`, `platform`, `aimed`, `expected` |
 | `departure_delayed` | un départ de l'heure à venir atteint le seuil de retard, puis chaque palier suivant | idem + `delay`, `previous_delay` |
-| `leave_soon` | « Partir dans » atteint « Avertissement », une fois par passage | idem + `departure`, `departure_time` (HH:MM locale), `leave_at`, `leave_in`, `walk_time` |
-| `time_to_leave` | « Partir dans » atteint 0, une fois par passage | idem |
+| `leave_soon` | l'heure de départ conseillée d'un passage est à « Avertissement » minutes ou moins, une fois par passage | idem + `departure`, `departure_time` (HH:MM locale), `leave_at`, `leave_in`, `walk_time` |
+| `time_to_leave` | l'heure de départ conseillée d'un passage est atteinte, une fois par passage | idem |
+
+`leave_soon` et `time_to_leave` sont émis pour **chaque passage à venir** qui a
+une heure de départ conseillée (`departures[].leave_at`), pas seulement pour le
+prochain atteignable : une alerte filtrée sur une ligne ou une destination se
+déclenche même si un autre passage part avant. Les passages supprimés ou sans
+montée sont exclus, et seules comptent les « Lignes pour les alertes » de
+l'arrêt quand elles sont choisies. Les entités « Prochain départ atteignable »,
+« Heure de départ conseillée », « Partir dans » et « Il est temps de partir »
+gardent leur sens : le prochain passage atteignable.
 
 Rien n'est émis au premier relevé, ni après un redémarrage ou un rechargement :
 l'état courant sert de référence. Un arrêt dont l'interrogation est coupée

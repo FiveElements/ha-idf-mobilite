@@ -212,6 +212,29 @@ def test_anchor_polls_before_leave_at() -> None:
     assert c.quays()[Q[0]].next_due == leave - timedelta(seconds=60)
 
 
+def test_anchor_does_not_count_as_a_rate() -> None:
+    c = _collector()
+    c.sync_refs({"a": Q[:1]})
+    # The leave_soon anchor is one second away.
+    sig = _sig(
+        configured=True,
+        presence=1,
+        walk=timedelta(minutes=7),
+        margin=timedelta(minutes=2),
+        warn_before=timedelta(minutes=5),
+        leave_at=NOW + timedelta(minutes=6, seconds=1),
+    )
+    useful = {"a": {Q[0]: None}}
+    c.plan(NOW, {"a": sig}, useful)
+    delay, anchored = c._delay(c.quays()[Q[0]], useful, NOW)
+    assert anchored
+    assert delay == timedelta(seconds=1)
+    # One poll, not 3600 an hour: no quota degradation.
+    assert c._planned_per_hour(useful, NOW) == pytest.approx(30)
+    c._degrade(useful, lambda planned: planned / 60, NOW)
+    assert c.degradation == 0
+
+
 def test_phase_stable_and_spread() -> None:
     phases = [col.phase(ref, timedelta(seconds=60)) for ref in Q]
     assert phases == [col.phase(ref, timedelta(seconds=60)) for ref in Q]

@@ -6,6 +6,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from freezegun.api import FrozenDateTimeFactory
+import pytest
 from pytest_homeassistant.common import (
     MockConfigEntry,
     async_capture_events,
@@ -18,10 +19,12 @@ from custom_components.idf_mobilite.events import (
     EventDetector,
     departure_key,
 )
+from homeassistant.const import CONF_API_KEY
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 
 from .conftest import (
+    API_KEY,
     LINE_BUS,
     LINE_TRAM,
     QUAY_A,
@@ -31,6 +34,7 @@ from .conftest import (
     line_disruption,
     set_home,
     stop_monitoring,
+    stop_subentry,
     visit,
 )
 
@@ -171,6 +175,33 @@ def test_leave_events_once_per_departure() -> None:
     assert detector.evaluate([], [], NOW, leave={**target, "leave_in": None}) == []
 
 
+def test_leave_events_for_every_departure() -> None:
+    detector = EventDetector()
+    detector.evaluate([], [], NOW)
+    first = {**_dep(15), "warn_before": 5, "leave_at": "x", "leave_in": 5}
+    second = {
+        **_dep(25, line_id="C09003", line_label="RER Z", journey_ref="z1"),
+        "warn_before": 5,
+        "leave_at": "y",
+        "leave_in": 15,
+    }
+    [(kind, data)] = detector.evaluate([], [], NOW, leaves=[first, second])
+    assert (kind, data["line_id"]) == ("leave_soon", "C09001")
+    # The second departure gets its own events, though another leaves first.
+    events = detector.evaluate(
+        [], [], NOW, leaves=[{**first, "leave_in": 0}, {**second, "leave_in": 5}]
+    )
+    assert [(kind, data["line_id"]) for kind, data in events] == [
+        ("time_to_leave", "C09001"),
+        ("leave_soon", "C09003"),
+    ]
+    events = detector.evaluate([], [], NOW, leaves=[{**second, "leave_in": 0}])
+    assert [(kind, data["line_id"]) for kind, data in events] == [
+        ("time_to_leave", "C09003")
+    ]
+    assert detector.evaluate([], [], NOW, leaves=[{**second, "leave_in": 0}]) == []
+
+
 def test_forget_after_an_hour() -> None:
     detector = EventDetector()
     detector.evaluate([_dep(5, status="cancelled")], [], NOW)
@@ -255,3 +286,55 @@ async def test_event_entity(
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
     assert not any(coordinator._event_listeners.values())
+
+
+@pytest.mark.parametrize(
+    ("alert_lines", "expected"),
+    [
+        (
+            [],
+            [
+                ("leave_soon", "T9"),
+                ("time_to_leave", "T9"),
+                ("leave_soon", "999"),
+                ("time_to_leave", "999"),
+            ],
+        ),
+        ([LINE_BUS], [("leave_soon", "999"), ("time_to_leave", "999")]),
+    ],
+)
+async def test_leave_events_for_a_later_departure(
+    hass: HomeAssistant,
+    servers: FakeServers,
+    freezer: FrozenDateTimeFactory,
+    alert_lines: list[str],
+    expected: list[tuple[str, str]],
+) -> None:
+    """A blueprint filtered on the bus fires though the tram leaves first."""
+    freezer.move_to("2026-12-12T08:00:00+00:00")
+    await set_home(hass)
+    board = stop_monitoring(
+        visit(LINE_TRAM, "Terminus Nord", 20),
+        visit(LINE_BUS, "Gare Démo", 30),
+    )
+    servers.departures[QUAY_A] = lambda: board
+    servers.departures[QUAY_B] = stop_monitoring
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_API_KEY: API_KEY},
+        subentries_data=[stop_subentry(walk={"alert_lines": alert_lines})],
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    bus = async_capture_events(hass, BUS_EVENT)
+    reachable = hass.states.get("sensor.gare_demo_next_reachable_departure")
+    # The sensors keep their meaning: the next reachable departure.
+    assert reachable.attributes["line"] == ("T9" if not alert_lines else "999")
+    for _ in range(25):
+        freezer.tick(timedelta(minutes=1))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+    fired = [(event.data["event_type"], event.data["line"]) for event in bus]
+    assert fired == expected
+    assert all(event.data["destination"] for event in bus)

@@ -27,8 +27,11 @@ de l'arrêt doit être activé.
 
 Message : « T9 vers Terminus Nord à 08:20 : 8 min à pied, partez maintenant. »
 
-L'événement est émis une fois par passage : un retard du même passage ne
-relance pas l'alerte. Avec une avance non nulle, l'alerte part au plus tôt à
+L'événement est émis une fois **pour chaque passage** à venir, pas seulement
+pour le prochain atteignable : filtrée sur un bus, l'alerte se déclenche pour
+lui même si un tram part avant (dans la limite des « Lignes pour les alertes »
+de l'arrêt, quand elles sont choisies). Un retard du même passage ne relance
+pas l'alerte. Avec une avance non nulle, l'alerte part au plus tôt à
 l'« Avertissement » réglé dans l'arrêt (5 min par défaut) : pour une avance de
 10 min, réglez l'avertissement à 10 min ou plus.
 

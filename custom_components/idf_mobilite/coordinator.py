@@ -13,7 +13,7 @@ only when that feed has been unavailable for a while.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 import logging
@@ -107,6 +107,7 @@ from .walk import (
     Walk,
     coords_from_stored,
     estimate,
+    floor_minute,
     haversine,
     leave_at,
     leave_in,
@@ -632,29 +633,51 @@ class DeparturesCoordinator(DataUpdateCoordinator[dict[str, StopData]]):
             data.messages,
             now,
             messages_failed=data.messages_failed,
-            leave=self._leave_target(data, now),
+            leaves=self._leave_targets(data, now, stop.walk.alert_lines),
         )
         for event_type, event_data in events:
             for listener in list(self._event_listeners.get(stop.subentry_id, [])):
                 listener(event_type, event_data)
 
     @staticmethod
-    def _leave_target(data: StopData, now: datetime) -> dict[str, Any] | None:
-        """Return the departure to walk to, with what the leave events need."""
-        target, walk = data.reachable, data.walk
-        if target is None or walk is None:
-            return None
-        when = parse_datetime(target.get("leave_at"))
-        expected = parse_datetime(target.get("expected"))
-        if when is None or expected is None:
-            return None
-        return {
-            **target,
-            "leave_in": leave_in(when, now),
-            "warn_before": walk["warn_before"],
-            "walk_time": walk["minutes"],
-            "departure_time": dt_util.as_local(expected).strftime("%H:%M"),
-        }
+    def _leave_targets(
+        data: StopData, now: datetime, alert_lines: Collection[str]
+    ) -> list[dict[str, Any]]:
+        """Return every departure one can still walk to, for the leave events.
+
+        Not only the next reachable one: an alert filtered on a line or a
+        destination would never fire while another bus leaves first. Same
+        rules as next_reachable (running, on the alert lines when chosen,
+        leave_at not past), earliest first.
+        """
+        walk = data.walk
+        if walk is None:
+            return []
+        floor = floor_minute(now)
+        targets: list[tuple[datetime, dict[str, Any]]] = []
+        for dep in data.departures:
+            if dep.get("running") is False or dep.get("status") == "cancelled":
+                continue
+            if alert_lines and dep.get("line_id") not in alert_lines:
+                continue
+            when = parse_datetime(dep.get("leave_at") or "")
+            expected = parse_datetime(dep.get("expected") or "")
+            if when is None or expected is None or when < floor:
+                continue
+            targets.append(
+                (
+                    expected,
+                    {
+                        **dep,
+                        "leave_in": leave_in(when, now),
+                        "warn_before": walk["warn_before"],
+                        "walk_time": walk["minutes"],
+                        "departure_time": dt_util.as_local(expected).strftime("%H:%M"),
+                    },
+                )
+            )
+        targets.sort(key=lambda item: item[0])
+        return [target for _expected, target in targets]
 
     @callback
     def _async_messages_updated(self) -> None:
