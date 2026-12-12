@@ -10,15 +10,18 @@ from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.idf_mobilite.const import DOMAIN
 from homeassistant.config_entries import ConfigEntryState
+from homeassistant.const import CONF_API_KEY
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import device_registry as dr
 
 from .conftest import (
+    API_KEY,
     LINE_BUS,
     QUAY_A,
     FakeServers,
     stop_monitoring,
+    stop_subentry,
     visit,
 )
 
@@ -71,6 +74,37 @@ async def test_get_departures(
     ]
     limited = await _get(hass, device_id=device_id, limit=1)
     assert len(limited["stops"][0]["departures"]) == 1
+
+
+async def test_get_departures_polling_matches_sensor(
+    hass: HomeAssistant, servers: FakeServers
+) -> None:
+    """With polling disabled in the system options, both say polling false."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_API_KEY: API_KEY},
+        pref_disable_polling=True,
+        subentries_data=[stop_subentry()],
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    response = await _get(hass, device_id=_device_id(hass, entry))
+    assert response["stops"][0]["polling"] is False
+    state = hass.states.get("sensor.gare_demo_next_departure")
+    assert state is not None
+    assert state.attributes["polling"] is False
+
+
+async def test_device_lookup_uses_single_entry_fields(
+    hass: HomeAssistant,
+    servers: FakeServers,
+    loaded: MockConfigEntry,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The stop of a device is read without the deprecated mapping."""
+    await _get(hass, device_id=_device_id(hass, loaded))
+    assert "config_entries_subentries" not in caplog.text
 
 
 async def test_get_departures_not_running(

@@ -380,6 +380,14 @@ class DeparturesCoordinator(DataUpdateCoordinator[dict[str, StopData]]):
         """Return False when the user turned automatic polling off."""
         return not self.config_entry.pref_disable_polling
 
+    def published_polling(self, data: StopData | None) -> bool:
+        """Return the polling flag of the contract, for every publisher.
+
+        False when the entry's system options disable polling, or when the
+        stop is not polled: the sensor and get_departures must agree.
+        """
+        return self.polling and (data.polling if data else True)
+
     def stops(self) -> list[StopConfig]:
         """Return the configured stops."""
         return [

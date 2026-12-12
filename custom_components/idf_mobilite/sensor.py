@@ -154,7 +154,7 @@ class NextDepartureSensor(_NextDepartureEntity, SensorEntity):
             else None,
             "errors": data.errors if data else [],
             "traffic_status": data.traffic_status if data else "ok",
-            "polling": self.coordinator.polling and (data.polling if data else True),
+            "polling": self.coordinator.published_polling(data),
             "next_poll": data.next_poll.isoformat()
             if data and data.next_poll
             else None,

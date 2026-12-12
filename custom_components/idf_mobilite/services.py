@@ -150,7 +150,7 @@ def _get_departures(hass: HomeAssistant, call: ServiceCall) -> ServiceResponse:
                 "last_update": data.last_update.isoformat()
                 if data and data.last_update
                 else None,
-                "polling": data.polling if data else True,
+                "polling": coordinator.published_polling(data),
                 "traffic_status": data.traffic_status if data else None,
                 "walk": dict(data.walk) if data and data.walk else None,
                 "departures": departures[: call.data[ATTR_LIMIT]],
@@ -165,13 +165,16 @@ def _stop_of_device(
     """Return the subentry and entry of a stop device, None for any other."""
     if device is None:
         return None, None
-    for domain, identifier in device.identifiers:
-        if domain != DOMAIN:
-            continue
-        for entry_id, subentries in device.config_entries_subentries.items():
-            if identifier in subentries:
-                return identifier, entry_id
-    return None, None
+    # A device belongs to a single entry and subentry: config_entry_id and
+    # config_subentry_id replace config_entries_subentries (deprecated,
+    # removed in 2027.10). The API device has no subentry: not a stop.
+    entry_id = device.config_entry_id
+    subentry_id = device.config_subentry_id
+    if entry_id is None or subentry_id is None:
+        return None, None
+    if (DOMAIN, subentry_id) not in device.identifiers:
+        return None, None
+    return subentry_id, entry_id
 
 
 async def _async_refresh(hass: HomeAssistant, call: ServiceCall) -> None:
