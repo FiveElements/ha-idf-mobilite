@@ -141,7 +141,12 @@ l'intervalle Départs (`baseline`).
 - Le référentiel des lignes (nom, mode, couleurs) est demandé à l'open data IDFM
   pour toute ligne nouvelle, puis rafraîchi une fois par jour. Une ligne absente
   du référentiel n'est redemandée qu'au rafraîchissement suivant ; si l'open data
-  ne répond pas, il est réinterrogé 15 min plus tard.
+  ne répond pas, il est réinterrogé 15 min plus tard. Ce référentiel, et la
+  position des quais trouvée dans l'open data pour un arrêt qui n'en avait pas,
+  sont enregistrés (`.storage/idf_mobilite.<entrée>.reference`) et relus avant
+  le premier relevé : après un redémarrage ou un rechargement, les lignes
+  gardent leur nom et leur couleur et le trajet à pied reste calculé, même
+  synchronisation désactivée.
 - L'info trafic vient d'un **flux unique pour tout le réseau**
   (`disruptions_bulk`), téléchargé une fois par intervalle de messages pour toute
   l'instance, quels que soient le nombre d'arrêts, de lignes ou de clés. Chaque

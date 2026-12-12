@@ -13,7 +13,7 @@
 | `demand.py` | Signaux de la maison : entités de demande, zones de présence, automatisations qui lisent un arrêt, surveillance (`watch`), apprentissage des habitudes, réparation proposée aux entrées en interrogation désactivée. |
 | `sync.py` | Synchronisation situationnelle : mode (`off`, `on`, `timed`), heure de fin et durée enregistrés aussitôt et lus avant le premier relevé, minuterie de fin, reprise (relevé des arrêts actifs, info trafic relue). Désactivée : aucune requête PRIM ni open data. |
 | `repairs.py` | Correction de la réparation « collecte intelligente » : désactiver la synchronisation, ou choisir un mode et une zone de présence ; l'interrogation est réactivée. |
-| `coordinator.py` | Deux coordinateurs par entrée : départs (exécute le plan du collecteur, recalcul chaque minute, tableaux restaurés au démarrage, référentiel des lignes 24 h) et messages (flux réseau à l'intervalle du niveau le plus haut, repli Navitia). |
+| `coordinator.py` | Deux coordinateurs par entrée : départs (exécute le plan du collecteur, recalcul chaque minute, tableaux restaurés au démarrage, référentiel des lignes 24 h, enregistré avec la position des quais trouvée) et messages (flux réseau à l'intervalle du niveau le plus haut, repli Navitia). |
 | `issues.py` | Réparations « quota bientôt épuisé » et « quota épuisé ». |
 | `entity.py` | Un appareil de service par sous-entrée d'arrêt, et l'appareil « API PRIM ». |
 | `sensor.py`, `binary_sensor.py`, `event.py`, `switch.py` | Les entités d'un arrêt (dont l'entité d'événements et l'interrupteur d'interrogation) et les capteurs de quota. |

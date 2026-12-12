@@ -135,6 +135,10 @@ _LINE_INFO_RETRY = timedelta(minutes=15)
 # Quays still without coordinates are looked up again once a day.
 _COORDS_RETRY_ABSENT = timedelta(hours=24)
 _STORE_VERSION = 1
+# The line reference data and the quay positions found in open data, kept
+# across reloads and restarts: with the sync off no request may refill them,
+# and without them the lines show their ids in grey and the walk is unknown.
+_REFERENCE_STORE_VERSION = 1
 # How long the departures of a failing quay stay on the board after its last
 # good answer. Beyond that the times are guesses, not a timetable.
 STALE_DEPARTURES_MAX_AGE = timedelta(minutes=30)
@@ -407,6 +411,11 @@ class DeparturesCoordinator(DataUpdateCoordinator[dict[str, StopData]]):
         # Quay coordinates looked up in open data for stops that have none.
         self._quay_coords: dict[str, Coords] = {}
         self._coords_retry_at: datetime | None = None
+        # Both caches above, read back before the first refresh.
+        self._reference_store: Store[dict[str, Any]] = Store(
+            hass, _REFERENCE_STORE_VERSION, reference_store_key(entry.entry_id)
+        )
+        self.reference_saved_at: datetime | None = None
         self._detectors: dict[str, EventDetector] = {}
         self._event_listeners: dict[str, list[EventListener]] = {}
         self.delay_threshold = int(
@@ -678,6 +687,7 @@ class DeparturesCoordinator(DataUpdateCoordinator[dict[str, StopData]]):
                 for sid in stored["polling_off"]
                 if isinstance(sid, str) and sid in known
             }
+        self._restore_reference(await self._reference_store.async_load())
         # Boards of before the restart: shown at once, polled on their own
         # schedule rather than all together.
         self.collector.sync_refs(
@@ -992,6 +1002,90 @@ class DeparturesCoordinator(DataUpdateCoordinator[dict[str, StopData]]):
         self._coords_retry_at = (
             now + _COORDS_RETRY_ABSENT if set(missing) - found.keys() else None
         )
+        if found:
+            # Saved once: a quay located is never asked again. The store, not
+            # the subentry: changing a subentry reloads the entry.
+            await self._async_save_reference()
+
+    def _restore_reference(self, stored: Any) -> None:
+        """Read back the line reference data and the quay positions.
+
+        Before the first refresh: with the sync off, the cache is the only
+        source of the line names, colours and walk. Anything malformed is
+        dropped (asked again once the sync allows it).
+        """
+        if not isinstance(stored, dict):
+            return
+        now = dt_util.utcnow()
+        lines = stored.get("lines")
+        if isinstance(lines, dict):
+            self.line_info = {
+                line_id: dict(info)
+                for line_id, info in lines.items()
+                if isinstance(line_id, str) and isinstance(info, dict)
+            }
+        absent = stored.get("absent")
+        if isinstance(absent, list):
+            self._line_info_absent = {
+                line_id for line_id in absent if isinstance(line_id, str)
+            }
+        fetched = _stored_time(stored.get("lines_fetched"))
+        # A date ahead of the clock would put the daily refresh off for good.
+        self._line_info_fetched = (
+            fetched if fetched is not None and fetched <= now else None
+        )
+        # Only the quays of a stop still configured that lacks them.
+        wanted = {
+            ref
+            for stop in self.stops()
+            for ref in stop.monitoring_refs
+            if ref not in stop.quay_coords
+        }
+        self._quay_coords = {
+            ref: coords
+            for ref, coords in _stored_coords(stored.get("quay_coords")).items()
+            if ref in wanted
+        }
+        self.reference_saved_at = _stored_time(stored.get("saved_at"))
+        # Counts only: a position is never logged.
+        _LOGGER.debug(
+            "Reference cache read: %d lines, %d quay positions",
+            len(self.line_info),
+            len(self._quay_coords),
+        )
+
+    async def _async_save_reference(self) -> None:
+        """Write the line reference data and the quay positions found."""
+        now = dt_util.utcnow()
+        self.reference_saved_at = now
+        await self._reference_store.async_save(
+            {
+                "saved_at": now.isoformat(),
+                "lines_fetched": self._line_info_fetched.isoformat()
+                if self._line_info_fetched
+                else None,
+                "lines": self.line_info,
+                "absent": sorted(self._line_info_absent),
+                "quay_coords": {
+                    ref: {"latitude": lat, "longitude": lon}
+                    for ref, (lat, lon) in sorted(self._quay_coords.items())
+                },
+            }
+        )
+
+    def reference_diagnostics(self) -> dict[str, Any]:
+        """Return what the reference cache holds: dates and counts, no place."""
+        return {
+            "saved_at": self.reference_saved_at.isoformat()
+            if self.reference_saved_at
+            else None,
+            "lines_fetched": self._line_info_fetched.isoformat()
+            if self._line_info_fetched
+            else None,
+            "lines": len(self.line_info),
+            "absent": sorted(self._line_info_absent),
+            "quays_located": len(self._quay_coords),
+        }
 
     def _quay(self, ref: str) -> _QuayState:
         """Return the polling state of a quay, created on first use."""
@@ -1394,6 +1488,7 @@ class DeparturesCoordinator(DataUpdateCoordinator[dict[str, StopData]]):
             self._line_info_absent = set(wanted) - found.keys()
         else:
             self._line_info_absent |= set(wanted) - found.keys()
+        await self._async_save_reference()
 
 
 class MessagesCoordinator(DataUpdateCoordinator[MessagesState]):
@@ -1555,6 +1650,22 @@ def setup_runtime(
     return IdfMobiliteRuntime(
         departures=departures, messages=messages, quota=client.quota, feed=feed
     )
+
+
+def reference_store_key(entry_id: str) -> str:
+    """Return the key of an entry's reference cache (lines, quay positions)."""
+    return f"{DOMAIN}.{entry_id}.reference"
+
+
+def _stored_time(value: Any) -> datetime | None:
+    """Parse a stored date, None when unusable (no offset: unusable)."""
+    if not isinstance(value, str):
+        return None
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return dt_util.as_utc(parsed) if parsed.tzinfo is not None else None
 
 
 def _stored_coords(value: Any) -> dict[str, Coords]:

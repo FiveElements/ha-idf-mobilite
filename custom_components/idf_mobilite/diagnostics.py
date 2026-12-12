@@ -60,6 +60,9 @@ async def async_get_config_entry_diagnostics(
             for subentry_id, stop in (departures.data or {}).items()
         },
         "known_lines": sorted(departures.line_info),
+        # Dates and counts of the cache kept across restarts; the quay
+        # positions it holds stay out of the report.
+        "reference": departures.reference_diagnostics(),
         "polling": {
             "enabled": departures.polling,
             "adaptive": departures.adaptive,

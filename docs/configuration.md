@@ -117,7 +117,9 @@ de la clé règlent cela :
   synchronisation permanente.
 - **Désactivée** : **aucune requête**, ni PRIM (départs, flux trafic, Navitia),
   ni open data (référentiel des lignes, coordonnées des quais), y compris au
-  redémarrage de Home Assistant et au rechargement de l'entrée. Les départs
+  redémarrage de Home Assistant et au rechargement de l'entrée. Les noms et
+  couleurs des lignes et la position des quais viennent alors du dernier
+  référentiel enregistré. Les départs
   déjà connus restent affichés et recalculés chaque minute jusqu'à ce qu'ils
   soient passés ; les messages trafic gardent leur dernier état. Les arrêts
   sont « Suspendus » (raison `sync_off`), `homeassistant.update_entity` ne

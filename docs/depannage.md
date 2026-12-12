@@ -45,7 +45,19 @@ l'explique :
 - `walk: stop coordinates unknown` : l'open data IDFM ne donne pas la position
   des quais (arrêt saisi par un identifiant inconnu du jeu `arrets-lignes`),
   ou n'a pas répondu (réessai 15 min plus tard). La méthode « Fixe » ne demande
-  aucune coordonnée.
+  aucune coordonnée. Une position trouvée est enregistrée : avec la
+  synchronisation désactivée, seul un arrêt dont aucune position n'a encore
+  été trouvée reste dans ce cas, jusqu'à la réactivation.
+
+## Lignes affichées par leur identifiant, en gris
+
+`line_label` vaut l'identifiant de la ligne (`C01742`), `color` vaut
+`#6E6E6E` et `network` est vide : le référentiel des lignes de l'open data
+n'est pas encore connu pour cette ligne. Il est enregistré à chaque
+téléchargement et relu au démarrage ; avec la synchronisation désactivée, une
+ligne jamais vue auparavant attend sa réactivation. Les diagnostics
+(`reference`) donnent la date du dernier enregistrement, le nombre de lignes
+connues et les lignes absentes du référentiel.
 
 « Prochain départ atteignable » est aussi `unknown` quand aucun passage n'est
 encore attrapable à pied (tous trop proches, ou hors des « Lignes pour les
