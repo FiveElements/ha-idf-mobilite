@@ -110,16 +110,28 @@ def next_status(departure: Mapping[str, Any] | None) -> str | None:
 def traffic_status(messages: Sequence[Mapping[str, Any]]) -> str:
     """Return the traffic status of some messages, like the cards do.
 
-    stop: a message with no service; warn: a disruption; info: any other
-    message; ok: none.
+    stop: an interruption (category interrupted, or no service with the
+    severity of a disruption); warn: a disruption; info: any other message;
+    ok: none. A lift or escalator out of order is NO_SERVICE too, but with
+    the severity information: it must not read as an interrupted line.
     """
     if not messages:
         return "ok"
-    if any(message.get("effect") == "NO_SERVICE" for message in messages):
+    if any(_interrupted(message) for message in messages):
         return "stop"
     if any(message.get("severity") == "perturbation" for message in messages):
         return "warn"
     return "info"
+
+
+def _interrupted(message: Mapping[str, Any]) -> bool:
+    """Return whether a message interrupts its line, as the cards read it."""
+    if message.get("category") == "interrupted":
+        return True
+    return (
+        message.get("effect") == "NO_SERVICE"
+        and message.get("severity") == "perturbation"
+    )
 
 
 def worst_traffic_status(statuses: Iterable[str]) -> str:
