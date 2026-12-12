@@ -18,6 +18,9 @@ _TIMEOUT = aiohttp.ClientTimeout(total=20)
 _OPENDATA_PAGE = 100
 # A where clause with too many ids exceeds the query string limit.
 _LINES_PER_QUERY = 50
+# One row per (stop, line) pair: a large interchange alone fills a page, so a
+# search reads a few pages, but no more than a form can show.
+_SEARCH_PAGES = 5
 
 
 class PrimError(Exception):
@@ -118,14 +121,21 @@ class OpenDataClient:
         # The ODSQL string literal is double-quoted; dropping quotes and
         # backslashes keeps user input from closing it.
         cleaned = " ".join(query.replace('"', " ").replace("\\", " ").split())
-        return await self._records(
-            "arrets-lignes",
-            {
-                "where": f'search(stop_name, "{cleaned}")',
-                "limit": str(_OPENDATA_PAGE),
-                "order_by": "stop_name",
-            },
-        )
+        rows: list[dict[str, Any]] = []
+        for page in range(_SEARCH_PAGES):
+            batch = await self._records(
+                "arrets-lignes",
+                {
+                    "where": f'search(stop_name, "{cleaned}")',
+                    "limit": str(_OPENDATA_PAGE),
+                    "offset": str(page * _OPENDATA_PAGE),
+                    "order_by": "stop_name",
+                },
+            )
+            rows.extend(batch)
+            if len(batch) < _OPENDATA_PAGE:
+                break
+        return rows
 
     async def lines_info(self, line_ids: list[str]) -> dict[str, dict[str, Any]]:
         """Return the reference data (name, mode, colours) of lines."""

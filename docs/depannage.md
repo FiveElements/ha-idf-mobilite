@@ -4,10 +4,16 @@
 
 - **Clé refusée** : une notification de ré-authentification apparaît ; générer un
   nouveau jeton sur PRIM.
-- **PRIM injoignable** : l'entrée réessaie d'elle-même ; la raison est dans
-  *Paramètres → Système → Journaux*.
-- **Un seul quai en erreur** : les autres restent affichés et l'attribut
-  `errors` de l'entité « Prochain départ » dit lequel échoue.
+- **PRIM injoignable** : les départs du dernier relevé réussi restent affichés
+  (ceux qui ne sont pas encore passés) pendant 30 min ; au-delà, ou s'il n'y a
+  jamais eu de relevé réussi, les entités deviennent indisponibles et l'entrée
+  réessaie d'elle-même. La raison est dans *Paramètres → Système → Journaux*.
+- **Un quai en erreur** : ses derniers départs à venir restent affichés, les
+  autres quais sont à jour, et l'attribut `errors` de l'entité « Prochain
+  départ » nomme le quai (`STIF:StopPoint:Q:…: stop-monitoring: HTTP 500`).
+  `last_update` est alors l'heure du plus ancien relevé affiché.
+- **Quota épuisé (HTTP 429)** : les relevés sont suspendus 2 min, le tableau
+  reste affiché.
 
 ## Aucun départ
 
@@ -19,7 +25,14 @@ l'identifiant du quai dans les diagnostics (`monitoring_refs`).
 
 PRIM a déjà répondu 404 à `general-message` pour des lignes valides :
 l'intégration bascule alors sur Navitia `line_reports`. Si les deux échouent,
-les derniers messages connus sont conservés.
+les derniers messages connus sont conservés (tant qu'ils sont valides) et
+l'erreur figure dans `errors` sous l'identifiant de la ligne. Une clé refusée
+par l'API des messages seule (401/403) ne déclenche pas de ré-authentification :
+seul `stop-monitoring` en décide.
+
+Les messages qui ne concernent qu'un arrêt (sortie fermée, ascenseur en panne
+dans une gare desservie par la ligne) ne sont pas affichés comme messages de la
+ligne : ils ne disent rien du trafic.
 
 ## Journaux détaillés
 

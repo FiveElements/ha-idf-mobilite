@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 import aiohttp
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
+from custom_components.idf_mobilite.config_flow import StopSubentryFlow
 from custom_components.idf_mobilite.const import (
     CONF_LINES,
     CONF_MAX_DEPARTURES,
@@ -16,12 +19,21 @@ from custom_components.idf_mobilite.const import (
     DOMAIN,
     SUBENTRY_STOP,
 )
-from homeassistant.config_entries import SOURCE_USER
+from homeassistant.config_entries import SOURCE_USER, ConfigEntryState
 from homeassistant.const import CONF_API_KEY
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.helpers import device_registry as dr
 
-from .conftest import API_KEY, LINE_BUS, LINE_TRAM, QUAY_A, FakeServers
+from .conftest import (
+    API_KEY,
+    LINE_BUS,
+    LINE_TRAM,
+    QUAY_A,
+    QUAY_B,
+    FakeServers,
+    stop_subentry,
+)
 
 
 async def test_user_flow(hass: HomeAssistant, servers: FakeServers) -> None:
@@ -84,12 +96,58 @@ async def test_reauth(
     )
     assert result["errors"] == {"base": "invalid_auth"}
     servers.api_key = "new-key"
+    servers.set("stop-monitoring", aiohttp.ClientConnectionError())
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_API_KEY: "new-key"}
+    )
+    assert result["errors"] == {"base": "cannot_connect"}
+    servers.overrides.clear()
+    servers.calls.clear()
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], {CONF_API_KEY: "new-key"}
     )
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reauth_successful"
     assert loaded.data[CONF_API_KEY] == "new-key"
+    await hass.async_block_till_done()
+    # One validation call, then one reload: one poll of each of the 2 quays.
+    assert len(servers.calls_to("stop-monitoring")) == 3
+
+
+async def test_reauth_after_failed_setup_reloads(
+    hass: HomeAssistant, servers: FakeServers, entry: MockConfigEntry
+) -> None:
+    servers.api_key = "rotated"
+    entry.add_to_hass(hass)
+    assert not await hass.config_entries.async_setup(entry.entry_id)
+    [flow] = hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+    # The same key again (PRIM had a hiccup): the entry still reloads.
+    servers.api_key = API_KEY
+    result = await hass.config_entries.flow.async_configure(
+        flow["flow_id"], {CONF_API_KEY: API_KEY}
+    )
+    assert result["reason"] == "reauth_successful"
+    await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.LOADED
+
+
+async def test_key_of_another_entry_refused(
+    hass: HomeAssistant, servers: FakeServers, loaded: MockConfigEntry
+) -> None:
+    other = MockConfigEntry(domain=DOMAIN, data={CONF_API_KEY: "other-key"})
+    other.add_to_hass(hass)
+    result = await loaded.start_reauth_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_API_KEY: "other-key"}
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    result = await loaded.start_reconfigure_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_API_KEY: " other-key "}
+    )
+    assert result["reason"] == "already_configured"
+    assert loaded.data[CONF_API_KEY] == API_KEY
 
 
 async def test_reconfigure(
@@ -102,13 +160,37 @@ async def test_reconfigure(
     )
     assert result["errors"] == {"base": "invalid_auth"}
     servers.api_key = "rotated"
+    servers.set("stop-monitoring", (500, {}))
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_API_KEY: "rotated"}
+    )
+    assert result["errors"] == {"base": "cannot_connect"}
+    servers.overrides.clear()
+    servers.calls.clear()
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], {CONF_API_KEY: "rotated"}
     )
     assert result["reason"] == "reconfigure_successful"
     assert loaded.data[CONF_API_KEY] == "rotated"
+    await hass.async_block_till_done()
+    # Reloaded once, not twice: validation plus one poll per quay.
+    assert len(servers.calls_to("stop-monitoring")) == 3
+    assert loaded.state is ConfigEntryState.LOADED
     # Stops survive a key change.
     assert len(loaded.subentries) == 1
+
+
+async def test_reconfigure_same_key_reloads_once(
+    hass: HomeAssistant, servers: FakeServers, loaded: MockConfigEntry
+) -> None:
+    result = await loaded.start_reconfigure_flow(hass)
+    servers.calls.clear()
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_API_KEY: API_KEY}
+    )
+    assert result["reason"] == "reconfigure_successful"
+    await hass.async_block_till_done()
+    assert len(servers.calls_to("stop-monitoring")) == 3
 
 
 async def test_options(
@@ -165,43 +247,48 @@ async def test_add_stop_by_search(
 # Adding a subentry schedules a delayed write of the config entries store.
 @pytest.mark.parametrize("expected_lingering_timers", [True])
 async def test_add_stop_quays_and_duplicate(
-    hass: HomeAssistant, servers: FakeServers, loaded: MockConfigEntry
+    hass: HomeAssistant, servers: FakeServers
 ) -> None:
-    result = await _start_stop_flow(hass, loaded)
-    result = await hass.config_entries.subentries.async_configure(
-        result["flow_id"], {"query": "Gare"}
+    # Quay A alone is already monitored.
+    loaded = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_API_KEY: API_KEY},
+        subentries_data=[stop_subentry(monitoring_refs=[QUAY_A])],
     )
-    result = await hass.config_entries.subentries.async_configure(
-        result["flow_id"], {"stop": "Gare Démo|Paris"}
-    )
-    schema = result["data_schema"].schema
-    assert CONF_MONITORING_REFS in schema
-    # Both quays are the existing stop: refused as a duplicate.
-    result = await hass.config_entries.subentries.async_configure(
-        result["flow_id"],
-        {"name": "Démo", CONF_LINES: [LINE_TRAM], CONF_MAX_DEPARTURES: 4},
+    loaded.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(loaded.entry_id)
+    await hass.async_block_till_done()
+
+    async def configure(user_input: dict[str, Any]) -> dict[str, Any]:
+        result = await _start_stop_flow(hass, loaded)
+        result = await hass.config_entries.subentries.async_configure(
+            result["flow_id"], {"query": "Gare"}
+        )
+        result = await hass.config_entries.subentries.async_configure(
+            result["flow_id"], {"stop": "Gare Démo|Paris"}
+        )
+        assert CONF_MONITORING_REFS in result["data_schema"].schema
+        return await hass.config_entries.subentries.async_configure(
+            result["flow_id"], user_input
+        )
+
+    # Both quays overlap the existing stop on quay A: a duplicate.
+    result = await configure(
+        {"name": "Démo", CONF_LINES: [LINE_TRAM], CONF_MAX_DEPARTURES: 4}
     )
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "already_configured"
 
-    result = await _start_stop_flow(hass, loaded)
-    result = await hass.config_entries.subentries.async_configure(
-        result["flow_id"], {"query": "Gare"}
-    )
-    result = await hass.config_entries.subentries.async_configure(
-        result["flow_id"], {"stop": "Gare Démo|Paris"}
-    )
-    result = await hass.config_entries.subentries.async_configure(
-        result["flow_id"],
+    result = await configure(
         {
-            "name": "Démo quai A",
-            CONF_MONITORING_REFS: ["IDFM:900001"],
+            "name": "Démo quai B",
+            CONF_MONITORING_REFS: ["IDFM:900002"],
             CONF_LINES: [LINE_BUS],
             CONF_MAX_DEPARTURES: 4,
-        },
+        }
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["data"][CONF_MONITORING_REFS] == [QUAY_A]
+    assert result["data"][CONF_MONITORING_REFS] == [QUAY_B]
     assert result["data"][CONF_LINES] == [LINE_BUS]
     assert result["data"][CONF_STOP_LINES] == sorted([LINE_BUS, LINE_TRAM])
 
@@ -212,21 +299,105 @@ async def test_add_stop_by_id(
     hass: HomeAssistant, servers: FakeServers, loaded: MockConfigEntry
 ) -> None:
     result = await _start_stop_flow(hass, loaded)
+    for wrong in ("IDFM:abc", "STIF:StopArea:SP:typo", "stif:Line::C01742:"):
+        result = await hass.config_entries.subentries.async_configure(
+            result["flow_id"], {"query": wrong}
+        )
+        assert result["errors"] == {"query": "invalid_stop_id"}
     result = await hass.config_entries.subentries.async_configure(
-        result["flow_id"], {"query": "IDFM:abc"}
-    )
-    assert result["errors"] == {"query": "invalid_stop_id"}
-    result = await hass.config_entries.subentries.async_configure(
-        result["flow_id"], {"query": "STIF:StopArea:SP:45102"}
+        result["flow_id"], {"query": "stif:stoparea:sp:45102"}
     )
     assert result["step_id"] == "configure"
+    # Nothing departs there in the fake: no line to offer, no failure.
+    assert CONF_LINES not in result["data_schema"].schema
     result = await hass.config_entries.subentries.async_configure(
         result["flow_id"], {"name": "Interconnexion", CONF_MAX_DEPARTURES: 8}
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["data"][CONF_MONITORING_REFS] == ["STIF:StopArea:SP:45102:"]
+    assert result["data"][CONF_STOP_LINES] == []
 
 
+# Adding a subentry schedules a delayed write of the config entries store.
+@pytest.mark.parametrize("expected_lingering_timers", [True])
+async def test_add_stop_by_id_discovers_lines(
+    hass: HomeAssistant, servers: FakeServers
+) -> None:
+    loaded = MockConfigEntry(domain=DOMAIN, data={CONF_API_KEY: API_KEY})
+    loaded.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(loaded.entry_id)
+    await hass.async_block_till_done()
+    result = await _start_stop_flow(hass, loaded)
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {"query": "idfm:900001"}
+    )
+    assert result["step_id"] == "configure"
+    options = result["data_schema"].schema[CONF_LINES].config["options"]
+    assert {o["value"]: o["label"] for o in options} == {
+        LINE_BUS: "999",
+        LINE_TRAM: "T9",
+    }
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {"name": "Quai", CONF_MAX_DEPARTURES: 8}
+    )
+    assert result["data"][CONF_MONITORING_REFS] == [QUAY_A]
+    assert result["data"][CONF_STOP_LINES] == sorted([LINE_BUS, LINE_TRAM])
+
+
+async def test_add_stop_by_id_survives_failures(
+    hass: HomeAssistant, servers: FakeServers, loaded: MockConfigEntry
+) -> None:
+    servers.set("stop-monitoring", (500, {}))
+    result = await _start_stop_flow(hass, loaded)
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {"query": "IDFM:900003"}
+    )
+    assert result["step_id"] == "configure"
+    assert CONF_LINES not in result["data_schema"].schema
+
+    # Lines found, names unavailable: the ids stand in.
+    servers.overrides.clear()
+    servers.set("referentiel-des-lignes", (503, {}))
+    result = await _start_stop_flow(hass, loaded)
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {"query": "IDFM:900001"}
+    )
+    options = result["data_schema"].schema[CONF_LINES].config["options"]
+    assert {o["label"] for o in options} <= {LINE_BUS, LINE_TRAM, "T9", "999"}
+
+
+async def test_configure_without_selection_aborts(hass: HomeAssistant) -> None:
+    flow = StopSubentryFlow()
+    flow.hass = hass
+    result = await flow.async_step_configure()
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "unknown"
+
+
+async def test_search_drops_stops_without_valid_id(
+    hass: HomeAssistant, servers: FakeServers, loaded: MockConfigEntry
+) -> None:
+    servers.set(
+        "arrets-lignes",
+        (
+            200,
+            {
+                "results": [
+                    {"stop_id": "IDFM:abc", "stop_name": "Gare Bizarre"},
+                    {"stop_name": "Gare Sans Id"},
+                ]
+            },
+        ),
+    )
+    result = await _start_stop_flow(hass, loaded)
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {"query": "Gare"}
+    )
+    assert result["errors"] == {"query": "no_stop_found"}
+
+
+# Adding a subentry schedules a delayed write of the config entries store.
+@pytest.mark.parametrize("expected_lingering_timers", [True])
 async def test_add_stop_search_errors(
     hass: HomeAssistant, servers: FakeServers, loaded: MockConfigEntry
 ) -> None:
@@ -241,6 +412,18 @@ async def test_add_stop_search_errors(
         result["flow_id"], {"query": "nowhere"}
     )
     assert result["errors"] == {"base": "cannot_connect"}
+    servers.overrides.clear()
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {"query": "Gare Démo RER"}
+    )
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {"stop": "Gare Démo RER|Paris"}
+    )
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {"name": "RER", CONF_MAX_DEPARTURES: 5}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done()
 
 
 async def test_reconfigure_stop(
@@ -249,6 +432,12 @@ async def test_reconfigure_stop(
     [subentry_id] = loaded.subentries
     result = await loaded.start_subentry_reconfigure_flow(hass, subentry_id)
     assert result["step_id"] == "reconfigure"
+    # Lines are offered by name, not by id.
+    options = result["data_schema"].schema[CONF_LINES].config["options"]
+    assert [(o["value"], o["label"]) for o in options] == [
+        (LINE_BUS, "999"),
+        (LINE_TRAM, "T9"),
+    ]
     result = await hass.config_entries.subentries.async_configure(
         result["flow_id"],
         {"name": "Démo tram", CONF_LINES: [LINE_TRAM], CONF_MAX_DEPARTURES: 3},
@@ -259,7 +448,26 @@ async def test_reconfigure_stop(
     assert subentry.title == "Démo tram"
     assert subentry.data[CONF_LINES] == [LINE_TRAM]
     assert subentry.data[CONF_MAX_DEPARTURES] == 3
-    state = hass.states.get("sensor.demo_tram_prochain_depart") or hass.states.get(
-        "sensor.gare_demo_next_departure"
+    device = dr.async_get(hass).async_get_device_by_identifier(
+        (DOMAIN, subentry_id), loaded.entry_id
     )
+    assert device is not None
+    assert device.name == "Démo tram"
+    # The entity id stays; the board follows the new filter.
+    state = hass.states.get("sensor.gare_demo_next_departure")
     assert state is not None
+    assert {d["line_id"] for d in state.attributes["departures"]} == {LINE_TRAM}
+    assert len(state.attributes["departures"]) == 3
+
+
+async def test_reconfigure_stop_labels_without_coordinator(
+    hass: HomeAssistant, servers: FakeServers, entry: MockConfigEntry
+) -> None:
+    # The entry failed setup: names come from open data.
+    servers.set("stop-monitoring", (503, {}))
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    [subentry_id] = entry.subentries
+    result = await entry.start_subentry_reconfigure_flow(hass, subentry_id)
+    options = result["data_schema"].schema[CONF_LINES].config["options"]
+    assert {o["label"] for o in options} == {"999", "T9"}

@@ -47,8 +47,9 @@ Lint, docs and fuzz install with `--require-hashes` from
 hash-locked: such a lock must carry Home Assistant's exact pins.
 
 `fuzz/fuzz_parser.py` is an Atheris harness for `parser.py`, run for a minute
-by the CI `Fuzz` job: the parsers never raise on arbitrary JSON, and what they
-return keeps the documented keys. It loads `parser.py` by path, so it needs no
+by the CI `Fuzz` job: the parsers never raise on arbitrary JSON or on
+structured SIRI/Navitia answers with fuzzed leaves, and what they return keeps
+the documented keys and types. It loads `parser.py` by path, so it needs no
 Home Assistant.
 
 `.github/workflows/validate.yml` runs `hassfest` and HACS validation (also
@@ -57,8 +58,14 @@ build it with `mkdocs build --strict`. `scorecard.yml` keeps
 `permissions: read-all` at the top because `publish_results` refuses any
 top-level write scope; every other workflow is `contents: read` at the top and
 grants write scopes per job. Actions are pinned by commit SHA with the version
-in a trailing comment; Dependabot updates them and its PRs squash-merge
-themselves once every check is green (`dependabot-automerge.yml`).
+in a trailing comment; Dependabot updates them (7-day cooldown) and its PRs
+squash-merge themselves once every check and commit status is green
+(`dependabot-automerge.yml`), except major updates, which
+`dependabot-metadata.yml` labels `major-update` for a human. A merge made with
+`GITHUB_TOKEN` triggers no push workflow, so the merger dispatches CI,
+Validate, CodeQL and Docs on `main` (`workflow_dispatch` is GitHub's
+exception). `cancel-in-progress` applies off `main` only: `release.yml`
+waits for every required check of the tagged commit, Build included.
 
 `main` is protected: changes go through a pull request and need the checks
 `Ruff`, `Tests`, `Fuzz`, `hassfest`, `HACS`, `Analyze (python)`,
@@ -96,10 +103,10 @@ workflow waits for the required checks of that commit (and refuses a tag off
 | ------ | ---- |
 | `api.py` | `PrimClient` and `OpenDataClient`. No Home Assistant import; takes the injected aiohttp session; raises `PrimAuthError` (401/403), `PrimRateLimitError` (429), `PrimNotFoundError` (404), `PrimError` (anything else, transport, non-JSON). |
 | `parser.py` | SIRI Lite and Navitia parsing. No Home Assistant import. Every field is read through `_text` / `_dicts` / `_get`; a malformed visit or message is skipped. |
-| `coordinator.py` | One per entry. Polls every quay of every stop (4 at a time), fetches line reference data (missing lines at once, all lines daily), traffic messages on their own interval. Builds a `StopData` per stop subentry. |
+| `coordinator.py` | One per entry. Polls every quay of every stop (4 at a time), fetches line reference data (missing lines at once, all lines daily), traffic messages per line on their own interval. Builds a `StopData` per stop subentry. |
 | `entity.py` | Base entity; one `SERVICE` device per stop subentry. |
 | `sensor.py` / `binary_sensor.py` | `next_departure` (the cards' entity), `minutes_until_next`, `traffic_messages`, `disruption`. |
-| `config_flow.py` | Key (validated by a real `stop-monitoring` call), reauth, reconfigure, options, stop subentry flow (search, select, configure, reconfigure). |
+| `config_flow.py` | Key (validated by a real `stop-monitoring` call), reauth, reconfigure, options, stop subentry flow (search, select, configure, reconfigure). A stop entered by id gets its lines from one `stop-monitoring` call. A stop sharing a quay with another is a duplicate. Reauth/reconfigure refuse another entry's key and reload once: the update listener reloads on a changed key, the flow only when the key is unchanged or the entry is not loaded. |
 | `diagnostics.py` | Entry, stops and data, key redacted. |
 
 `entry.runtime_data` is the `IdfMobiliteCoordinator`.
@@ -110,12 +117,30 @@ workflow waits for the required checks of that commit (and refuses a tag off
   line or an exception message; error messages carry the resource and the
   exception type, not `str(err)` of transport errors. Redirects are not
   followed, so the key cannot leave for another host.
-- **One failing quay never blanks a board.** `UpdateFailed` is raised only
-  when every quay of every stop failed; otherwise a stop whose quays all failed
-  keeps the previous departures that are still ahead, and `errors` says why.
-- **Messages are secondary.** A failure keeps the last messages of that line;
-  only an auth error escalates (reauth). A 404 on `general-message` falls back
-  to Navitia, because PRIM has answered 404 there for valid lines.
+- **One failing quay never blanks a board.** Each quay keeps its last good
+  answer; when it fails, its departures still ahead stay on the board for
+  `STALE_DEPARTURES_MAX_AGE` (30 min) after that answer, `errors` names the
+  quay, and the transition is logged once. `UpdateFailed` (entities
+  unavailable) only when no quay has anything to show: first refresh, or every
+  answer too old. `last_update` is the oldest answer shown. Only
+  `stop-monitoring` in 401/403 raises `ConfigEntryAuthFailed`.
+- **A 429 pauses polling** for `RATE_LIMIT_PAUSE` (2 min), whichever PRIM
+  resource answered it; the board is rebuilt from the quays' last answers.
+- **Messages are secondary.** Each line has its own last attempt and error: a
+  failure (auth included, SIRI or Navitia) keeps that line's last messages,
+  adds `<line>: <error>` to `errors` and never fails the update or starts a
+  reauth. The cache is refiltered on `valid_until` every cycle. A 404 on
+  `general-message` falls back to Navitia, because PRIM has answered 404 there
+  for valid lines. Followed lines: the filter, else the stop's lines plus those
+  seen in its departures.
+- **Only line-level disruptions are messages.** Navitia `/line_reports` also
+  returns every disruption of the stops a line serves; the parser keeps those
+  the line links (`line_reports[].line.links`) or whose `impacted_objects`
+  are the line or one of its routes. A SIRI message naming only stops is
+  skipped. Equipment outages (lift, escalator) are never `perturbation`.
+- **Line reference data**: a line absent from `referentiel-des-lignes` is asked
+  again only at the daily refresh; an open data failure is retried after
+  15 min.
 - **Open data queries are built from user input** (`search_stops`): quotes and
   backslashes are dropped so the ODSQL literal cannot be closed, and line ids
   are kept only if alphanumeric.

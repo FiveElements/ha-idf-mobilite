@@ -7,6 +7,10 @@ updates:
     groups:
       actions:
         patterns: ["*"]
+    # A release a few days old has had time to be pulled if it was bad or
+    # compromised; nothing here needs an update the day it ships.
+    cooldown:
+      default-days: 7
 
   - package-ecosystem: pip
     directory: /
@@ -15,6 +19,8 @@ updates:
     groups:
       python:
         patterns: ["*"]
+    cooldown:
+      default-days: 7
     ignore:
       # The harness pins exactly one Home Assistant version and must match the
       # oldest row of ci.yml and the floor in hacs.json. A lone bump here would

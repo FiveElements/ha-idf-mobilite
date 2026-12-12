@@ -31,6 +31,7 @@ from homeassistant.helpers.selector import (
     TextSelectorConfig,
     TextSelectorType,
 )
+from homeassistant.util import dt as dt_util
 
 from .api import OpenDataClient, PrimAuthError, PrimClient, PrimError
 from .const import (
@@ -51,7 +52,8 @@ from .const import (
     SUBENTRY_STOP,
     VALIDATION_MONITORING_REF,
 )
-from .parser import line_id_from_ref, monitoring_ref_from_stop_id
+from .coordinator import IdfMobiliteCoordinator, line_attributes
+from .parser import line_id_from_ref, monitoring_ref_from_stop_id, parse_stop_monitoring
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -93,10 +95,65 @@ async def _validate_api_key(hass: HomeAssistant, api_key: str) -> dict[str, str]
     return {}
 
 
+async def _line_labels(
+    hass: HomeAssistant, entry: ConfigEntry, line_ids: list[str]
+) -> dict[str, str]:
+    """Return the signage label of each line, its id when none is known.
+
+    From the running coordinator when it knows the line, else from the open
+    data reference; a failure there only costs the labels.
+    """
+    labels: dict[str, str] = {}
+    coordinator = getattr(entry, "runtime_data", None)
+    if isinstance(coordinator, IdfMobiliteCoordinator):
+        labels = {
+            line_id: coordinator.line_label(line_id)
+            for line_id in line_ids
+            if line_id in coordinator.line_info
+        }
+    missing = [line_id for line_id in line_ids if line_id not in labels]
+    if missing:
+        try:
+            rows = await OpenDataClient(async_get_clientsession(hass)).lines_info(
+                missing
+            )
+        except PrimError as err:
+            _LOGGER.debug("Line names unavailable: %s", err)
+            rows = {}
+        labels.update(
+            {
+                lid: str(line_attributes(row, lid)["line_label"])
+                for lid, row in rows.items()
+            }
+        )
+    return {line_id: labels.get(line_id, line_id) for line_id in line_ids}
+
+
 class IdfMobiliteConfigFlow(ConfigFlow, domain=DOMAIN):
     """Add the integration with a PRIM API key."""
 
     VERSION = 1
+
+    def _key_used_elsewhere(self, api_key: str, entry: ConfigEntry) -> bool:
+        """Return True when another entry already holds this key.
+
+        Two entries on one key poll twice against the same PRIM quota.
+        """
+        return any(
+            other.entry_id != entry.entry_id and other.data.get(CONF_API_KEY) == api_key
+            for other in self._async_current_entries(include_ignore=False)
+        )
+
+    def _async_save_key(self, entry: ConfigEntry, api_key: str) -> ConfigFlowResult:
+        """Store a new key and reload the entry exactly once.
+
+        The update listener reloads a loaded entry whose data changed; an
+        entry that failed setup has no listener, and an unchanged key fires
+        none, so those reload here.
+        """
+        if api_key == entry.data.get(CONF_API_KEY) or not entry.update_listeners:
+            self.hass.config_entries.async_schedule_reload(entry.entry_id)
+        return self.async_update_and_abort(entry, data_updates={CONF_API_KEY: api_key})
 
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
@@ -131,11 +188,12 @@ class IdfMobiliteConfigFlow(ConfigFlow, domain=DOMAIN):
         errors: dict[str, str] = {}
         if user_input is not None:
             api_key = user_input[CONF_API_KEY].strip()
+            entry = self._get_reauth_entry()
+            if self._key_used_elsewhere(api_key, entry):
+                return self.async_abort(reason="already_configured")
             errors = await _validate_api_key(self.hass, api_key)
             if not errors:
-                return self.async_update_reload_and_abort(
-                    self._get_reauth_entry(), data_updates={CONF_API_KEY: api_key}
-                )
+                return self._async_save_key(entry, api_key)
         return self.async_show_form(
             step_id="reauth_confirm", data_schema=API_KEY_SCHEMA, errors=errors
         )
@@ -147,11 +205,12 @@ class IdfMobiliteConfigFlow(ConfigFlow, domain=DOMAIN):
         errors: dict[str, str] = {}
         if user_input is not None:
             api_key = user_input[CONF_API_KEY].strip()
+            entry = self._get_reconfigure_entry()
+            if self._key_used_elsewhere(api_key, entry):
+                return self.async_abort(reason="already_configured")
             errors = await _validate_api_key(self.hass, api_key)
             if not errors:
-                return self.async_update_reload_and_abort(
-                    self._get_reconfigure_entry(), data_updates={CONF_API_KEY: api_key}
-                )
+                return self._async_save_key(entry, api_key)
         return self.async_show_form(
             step_id="reconfigure", data_schema=API_KEY_SCHEMA, errors=errors
         )
@@ -217,7 +276,12 @@ class IdfMobiliteOptionsFlow(OptionsFlow):
 
 
 def _group_stops(records: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
-    """Group open data rows by stop (name and town)."""
+    """Group open data rows by stop (name and town).
+
+    Stop ids that do not convert to a SIRI reference are dropped here, and a
+    stop left with none is not offered: picking it would lead to a form
+    with nothing to correct.
+    """
     groups: dict[str, dict[str, Any]] = {}
     for record in records:
         name = record.get("stop_name") or "?"
@@ -228,13 +292,17 @@ def _group_stops(records: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
             {
                 "name": name,
                 "commune": commune,
-                "stop_ids": set(),
+                "refs": {},
                 "lines": {},
                 "modes": set(),
             },
         )
-        if record.get("stop_id"):
-            group["stop_ids"].add(record["stop_id"])
+        stop_id = record.get("stop_id")
+        if isinstance(stop_id, str):
+            try:
+                group["refs"][stop_id] = monitoring_ref_from_stop_id(stop_id)
+            except ValueError:
+                _LOGGER.debug("Skipping unrecognised stop id %s", stop_id)
         line_id = line_id_from_ref(record.get("id"))
         if line_id:
             group["lines"][line_id] = (
@@ -242,7 +310,7 @@ def _group_stops(records: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
             )
         if record.get("mode"):
             group["modes"].add(_MODE_LABELS.get(record["mode"], record["mode"]))
-    return groups
+    return {key: group for key, group in groups.items() if group["refs"]}
 
 
 class StopSubentryFlow(ConfigSubentryFlow):
@@ -269,8 +337,8 @@ class StopSubentryFlow(ConfigSubentryFlow):
                     self._selected = {
                         "name": query,
                         "commune": "",
-                        "stop_ids": {ref},
-                        "lines": {},
+                        "refs": {ref: ref},
+                        "lines": await self._async_discover_lines(ref),
                         "modes": set(),
                     }
                     return await self.async_step_configure()
@@ -293,6 +361,32 @@ class StopSubentryFlow(ConfigSubentryFlow):
             ),
             errors=errors,
         )
+
+    async def _async_discover_lines(self, ref: str) -> dict[str, str]:
+        """Return the lines seen at a stop entered by id, with their labels.
+
+        No open data row describes such a stop: one stop-monitoring call
+        gives the line filter something to offer and the messages lines to
+        follow. A failure only leaves the list empty; the coordinator then
+        follows the lines it sees in the departures.
+        """
+        entry = self._get_entry()
+        client = PrimClient(
+            async_get_clientsession(self.hass), entry.data[CONF_API_KEY]
+        )
+        try:
+            payload = await client.stop_monitoring(ref)
+        except PrimError as err:
+            _LOGGER.debug("Cannot list the lines of %s: %s", ref, err)
+            return {}
+        line_ids = sorted(
+            {
+                dep["line_id"]
+                for dep in parse_stop_monitoring(payload, dt_util.utcnow())
+                if dep["line_id"]
+            }
+        )
+        return await _line_labels(self.hass, entry, line_ids)
 
     async def async_step_select(
         self, user_input: dict[str, Any] | None = None
@@ -333,9 +427,10 @@ class StopSubentryFlow(ConfigSubentryFlow):
         selected = self._selected
         if selected is None:
             return self.async_abort(reason="unknown")
+        refs_by_id: dict[str, str] = selected["refs"]
         quay_options = [
             SelectOptionDict(value=stop_id, label=stop_id)
-            for stop_id in sorted(selected["stop_ids"])
+            for stop_id in sorted(refs_by_id)
         ]
         line_options = [
             SelectOptionDict(value=line_id, label=label)
@@ -344,31 +439,33 @@ class StopSubentryFlow(ConfigSubentryFlow):
             )
         ]
 
-        errors: dict[str, str] = {}
         if user_input is not None:
-            quays = user_input.get(CONF_MONITORING_REFS) or sorted(selected["stop_ids"])
-            try:
-                refs = sorted({monitoring_ref_from_stop_id(quay) for quay in quays})
-            except ValueError:
-                errors["base"] = "invalid_stop_id"
-            else:
-                unique_id = ",".join(refs)
-                for subentry in self._get_entry().subentries.values():
-                    if subentry.unique_id == unique_id:
-                        return self.async_abort(reason="already_configured")
-                name = user_input[CONF_NAME].strip() or selected["name"]
-                return self.async_create_entry(
-                    title=name,
-                    unique_id=unique_id,
-                    data={
-                        CONF_STOP_NAME: selected["name"],
-                        CONF_COMMUNE: selected["commune"],
-                        CONF_MONITORING_REFS: refs,
-                        CONF_STOP_LINES: sorted(selected["lines"]),
-                        CONF_LINES: user_input.get(CONF_LINES, []),
-                        CONF_MAX_DEPARTURES: int(user_input[CONF_MAX_DEPARTURES]),
-                    },
-                )
+            quays = [
+                quay
+                for quay in user_input.get(CONF_MONITORING_REFS) or []
+                if quay in refs_by_id
+            ] or list(refs_by_id)
+            refs = sorted({refs_by_id[quay] for quay in quays})
+            # One quay shared with a stop already monitored is a duplicate:
+            # it would be polled twice and shown on two devices.
+            for subentry in self._get_entry().subentries.values():
+                if subentry.subentry_type == SUBENTRY_STOP and set(refs) & set(
+                    subentry.data.get(CONF_MONITORING_REFS, [])
+                ):
+                    return self.async_abort(reason="already_configured")
+            name = user_input[CONF_NAME].strip() or selected["name"]
+            return self.async_create_entry(
+                title=name,
+                unique_id=",".join(refs),
+                data={
+                    CONF_STOP_NAME: selected["name"],
+                    CONF_COMMUNE: selected["commune"],
+                    CONF_MONITORING_REFS: refs,
+                    CONF_STOP_LINES: sorted(selected["lines"]),
+                    CONF_LINES: user_input.get(CONF_LINES, []),
+                    CONF_MAX_DEPARTURES: int(user_input[CONF_MAX_DEPARTURES]),
+                },
+            )
 
         schema: dict[Any, Any] = {
             probatio.Required(CONF_NAME, default=selected["name"]): TextSelector(),
@@ -393,7 +490,6 @@ class StopSubentryFlow(ConfigSubentryFlow):
         return self.async_show_form(
             step_id="configure",
             data_schema=probatio.Schema(schema),
-            errors=errors,
             description_placeholders={
                 "stop": f"{selected['name']} ({selected['commune']})"
                 if selected["commune"]
@@ -419,9 +515,11 @@ class StopSubentryFlow(ConfigSubentryFlow):
                 },
             )
 
+        line_ids = sorted({*data.get(CONF_STOP_LINES, []), *data.get(CONF_LINES, [])})
+        labels = await _line_labels(self.hass, self._get_entry(), line_ids)
         line_options = [
-            SelectOptionDict(value=line_id, label=line_id)
-            for line_id in data.get(CONF_STOP_LINES, [])
+            SelectOptionDict(value=line_id, label=labels[line_id])
+            for line_id in sorted(line_ids, key=lambda lid: labels[lid])
         ]
         schema: dict[Any, Any] = {
             probatio.Required(CONF_NAME, default=subentry.title): TextSelector(),

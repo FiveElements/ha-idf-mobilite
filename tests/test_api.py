@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 import aiohttp
 import pytest
 
@@ -86,6 +88,31 @@ async def test_search_stops_neutralises_quotes() -> None:
     rows = await client.search_stops('Gare "de\\ Lyon')
     assert rows
     assert servers.calls[0].params["where"] == 'search(stop_name, "Gare de Lyon")'
+
+
+async def test_search_stops_reads_several_pages() -> None:
+    servers = FakeServers()
+    client = OpenDataClient(FakeSession(servers))  # type: ignore[arg-type]
+
+    def pages(call: Any) -> tuple[int, Any]:
+        offset = int(call.params["offset"])
+        size = 100 if offset < 200 else 7
+        return 200, {
+            "results": [{"stop_id": f"IDFM:{offset + i}"} for i in range(size)]
+        }
+
+    servers.set("arrets-lignes", pages)
+    assert len(await client.search_stops("Gare")) == 207
+    offsets = [c.params["offset"] for c in servers.calls_to("arrets-lignes")]
+    assert offsets == ["0", "100", "200"]
+
+    # Never more than a few pages, however many rows match.
+    servers.calls.clear()
+    servers.set(
+        "arrets-lignes", lambda call: (200, {"results": [{"stop_id": "IDFM:1"}] * 100})
+    )
+    assert len(await client.search_stops("a")) == 500
+    assert len(servers.calls_to("arrets-lignes")) == 5
 
 
 async def test_opendata_errors_and_shapes() -> None:

@@ -15,9 +15,17 @@ traduits en français et en anglais.
 - Les départs de tous les quais sont relevés en parallèle (4 requêtes à la fois
   au plus), à l'intervalle choisi dans les options.
 - Le référentiel des lignes (nom, mode, couleurs) est demandé à l'open data IDFM
-  pour toute ligne nouvelle, puis rafraîchi une fois par jour.
-- Les messages trafic sont relevés à leur propre intervalle, ou immédiatement
-  quand une ligne apparaît.
+  pour toute ligne nouvelle, puis rafraîchi une fois par jour. Une ligne absente
+  du référentiel n'est redemandée qu'au rafraîchissement suivant ; si l'open data
+  ne répond pas, il est réinterrogé 15 min plus tard.
+- Les messages trafic sont relevés à leur propre intervalle, ligne par ligne ;
+  une ligne qui apparaît est relevée aussitôt, seule. Sont suivies les lignes du
+  filtre, sinon les lignes de l'arrêt et celles vues dans ses départs (utile pour
+  un arrêt saisi par identifiant).
+- Un quai qui ne répond pas garde ses départs encore à venir pendant 30 min
+  après son dernier relevé réussi ; `errors` le nomme et `last_update` donne
+  l'heure du plus ancien relevé affiché.
+- Une réponse 429 (quota épuisé) suspend tous les relevés pendant 2 min.
 
 ## `departures`
 
@@ -32,10 +40,10 @@ Chaque départ :
 | `destination` | `Gare de Lyon` | destination affichée |
 | `expected` | ISO 8601 | heure prévue (temps réel si disponible) |
 | `aimed` | ISO 8601 | heure théorique |
-| `delay` | `3` | retard en minutes |
+| `delay` | `3` | retard en minutes (départ prévu contre départ théorique, sinon arrivée contre arrivée) |
 | `realtime` | `true` | `false` = horaire théorique seulement |
-| `status` | `onTime`, `delayed`, `cancelled`… | statut SIRI |
-| `platform` | `2` | voie ou quai |
+| `status` | `onTime`, `delayed`, `early`, `cancelled`… | statut SIRI, ou déduit du retard quand PRIM n'en donne pas |
+| `platform` | `2` | voie ou quai de départ |
 | `at_stop` | `true` | véhicule à quai |
 | `mission` | `ZEUS` | code mission (trains) |
 
@@ -43,9 +51,9 @@ Chaque départ :
 
 | Clé | Sens |
 | --- | --- |
-| `severity` | `perturbation`, `information` ou `commercial` |
+| `severity` | `perturbation`, `information` ou `commercial` ; une panne d'ascenseur ou d'escalier mécanique est toujours `information` |
 | `effect` | effet Navitia (`NO_SERVICE`, `SIGNIFICANT_DELAYS`…) quand la source est Navitia |
 | `title`, `text` | titre court et texte, sans HTML |
 | `lines`, `line_names` | lignes concernées |
-| `valid_until` | fin de validité |
+| `valid_until` | fin de validité ; `null` = jusqu'à nouvel ordre |
 | `source` | `siri` ou `navitia` |
