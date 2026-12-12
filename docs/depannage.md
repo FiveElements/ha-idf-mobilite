@@ -46,13 +46,38 @@ API (ceux de Navitia et de l'info trafic réseau sont désactivés par défaut).
 
 - **Réparation « Quota PRIM bientôt épuisé »** : moins de 10 % du quota restant,
   ou un rythme qui ne tiendrait pas jusqu'au renouvellement. Les intervalles
-  sont déjà allongés d'eux-mêmes ; réduire le nombre de quais ou allonger les
-  intervalles dans les options. Elle disparaît au-delà de 20 %.
+  sont déjà allongés d'eux-mêmes ; passer en collecte économe, réduire le
+  nombre de quais ou allonger les intervalles dans les options. Elle disparaît
+  au-delà de 20 %.
+- **Réparation « Laisser l'intégration choisir quand interroger PRIM »** : proposée à une entrée
+  dont l'interrogation est désactivée et pilotée par automatisation. La
+  corriger choisit un mode et une zone de présence et réactive l'interrogation.
 - **Réparation « Quota PRIM épuisé »** : PRIM refuse l'API jusqu'au
   renouvellement ; l'intégration réessaie après 15 min, 30 min, 1 h puis 2 h,
   et les autres API continuent.
 - Les quotas s'appliquent par clé, toutes entrées confondues. Les diagnostics
   (`quota`) montrent l'état de chaque API.
+
+## Un arrêt est peu actualisé
+
+Le capteur « Niveau de collecte » de l'arrêt (diagnostic) dit pourquoi
+(attribut `reason`) :
+
+- `none` : des signaux sont configurés mais aucun n'est actif, l'arrêt est
+  froid (15 min). Ajouter une entité de demande, ou appeler
+  [`idf_mobilite.watch`](actions.md#idf_mobilitewatch) avant de partir.
+- `idle` (mode économe) : personne dans la zone de présence et aucune habitude
+  proche ; l'arrêt dort jusqu'au retour de quelqu'un ou à une demande.
+- `quota` : le quota du jour ne tiendrait pas, les niveaux bas sont suspendus
+  ou allongés (voir [Quotas](#quotas)).
+- `switch` : l'interrupteur « Interrogation » de l'arrêt est coupé.
+- `manual` : l'interrogation est désactivée dans les options système ; seuls
+  `update_entity` et `refresh` relèvent.
+
+Une zone de présence n'a d'effet que si au moins une personne (`person.*`) a
+un état connu. Les habitudes demandent une à deux semaines avant de rendre un
+arrêt chaud. Les diagnostics (`collector`) donnent le niveau de chaque arrêt,
+le plan de chaque quai et un résumé des signaux (jamais qui est où).
 
 ## Pas de messages trafic
 
@@ -92,3 +117,8 @@ est masquée, mais les noms d'arrêts y figurent.
 - Le compte à rebours des entités est recalculé chaque minute ; les cartes le
   recalculent côté navigateur à la seconde.
 - Les quotas PRIM s'appliquent par clé, toutes entrées confondues.
+- La collecte intelligente ne voit pas les tableaux de bord ouverts : les
+  cartes ne font aucun appel. Un écran mural se signale par une entité de
+  demande ou l'action `watch`.
+- Les habitudes sont apprises par quart d'heure de la semaine ; un horaire qui
+  change chaque semaine n'en devient pas une.

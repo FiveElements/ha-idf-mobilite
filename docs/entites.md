@@ -18,6 +18,8 @@
 | `binary_sensor.<arrêt>_il_est_temps_de_partir` | `on` à partir de « Avertissement » minutes avant l'heure de départ | `leave_at`, `leave_in`, `line`, `destination` |
 | `event.<arrêt>_evenements` | événements de l'arrêt (voir [Événements](#evenements)) | `event_type` et données |
 | `switch.<arrêt>_interrogation` (configuration) | `off` : l'arrêt n'est plus interrogé | |
+| `sensor.<arrêt>_niveau_de_collecte` (diagnostic) | `hot`, `warm`, `cold`, `suspended`, `manual` | `reason`, `interval`, `next_poll`, `freshness` |
+| `sensor.<arrêt>_intervalle_de_releve` (diagnostic, désactivé) | intervalle de relevé actuel, en secondes | |
 
 Les entités sont nommées d'après l'arrêt (`has_entity_name`) ; leurs noms sont
 traduits en français et en anglais. « Prochain départ », « Minutes avant
@@ -86,12 +88,20 @@ jour, en requêtes (catégorie diagnostic) :
 | Quota restant : départs | oui | `limit_day`, `limit_second`, `remaining_second`, `blocked_until`, `used_today`… |
 | Quota restant : Navitia | non | idem |
 | Quota restant : info trafic réseau | non | idem |
+| Requêtes PRIM aujourd'hui | oui | `by_api`, `by_reason` |
+| Requêtes économisées aujourd'hui | oui | `baseline`, `saved_percent` |
 
 Ils se mettent à jour au plus une fois par minute, d'après les en-têtes
-`x-ratelimit-*` des réponses PRIM.
+`x-ratelimit-*` des réponses PRIM. Les deux compteurs de requêtes repartent de
+zéro à minuit (heure locale) ; « économisées » compare les relevés
+`stop-monitoring` à ce qu'aurait coûté un relevé fixe de tous les quais à
+l'intervalle Départs (`baseline`).
 
 ## Rafraîchissement des données
 
+- Chaque arrêt a un [niveau de collecte](configuration.md#collecte-intelligente)
+  (chaud, tiède, froid, suspendu) qui fixe l'intervalle de ses quais ; 4 quais
+  au plus sont relevés par réveil, les autres sont étalés.
 - Les départs de tous les quais sont relevés en parallèle (4 requêtes à la fois
   au plus). Avec l'**interrogation adaptative** (option, activée par défaut), un
   quai dont le prochain départ est à moins de 20 min est relevé à l'intervalle
@@ -117,9 +127,14 @@ Ils se mettent à jour au plus une fois par minute, d'après les en-têtes
 - Une réponse 429 ne suspend que l'API concernée : le délai `Retry-After` est
   respecté ; un quota journalier épuisé est réessayé après 15 min, puis 30 min,
   1 h et 2 h.
+- `homeassistant.update_entity` sur une entité de l'arrêt relève ses quais (pas
+  ceux des autres arrêts), sauf un quai relevé il y a moins de 20 s ; sur
+  « Messages trafic » ou « Perturbation », il relit l'info trafic.
 - Interrogation désactivée (options système de l'entrée) : plus aucun relevé
-  automatique ; `homeassistant.update_entity` sur une entité de l'arrêt relève
-  tous ses quais, et sur « Messages trafic » ou « Perturbation », l'info trafic.
+  automatique ; `homeassistant.update_entity` sur une entité d'un arrêt relève
+  alors tous les quais de l'entrée, comme avant la collecte intelligente.
+- Au redémarrage, les tableaux de moins de 30 min sont réaffichés sans requête
+  (fraîcheur `restored`).
 
 ## `departures`
 
@@ -150,6 +165,7 @@ Chaque départ :
 | `train_length` | `short`, `long`, `null` | longueur du train quand PRIM la donne |
 | `siri_status` | `onTime` | statut SIRI brut (`status` passe à `delayed` dès 2 min de retard) |
 | `leave_at` | ISO 8601 | heure de départ conseillée à pied pour ce passage, `null` sans trajet à pied |
+| `observed_at` | ISO 8601 | heure du relevé qui a donné ce passage |
 
 ## `messages`
 
@@ -184,12 +200,20 @@ des clés. Le schéma JSON est publié :
 
 Autres attributs de « Prochain départ » : `traffic_status` (le pire état des
 lignes de l'arrêt), `polling` (`false` quand l'interrogation automatique est
-désactivée ou que l'interrupteur « Interrogation » de l'arrêt est coupé),
-`next_poll` (heure du prochain relevé prévu) et `walk` (`null` sans trajet
-à pied) :
+désactivée, que l'interrupteur « Interrogation » de l'arrêt est coupé ou que
+l'arrêt est suspendu), `next_poll` (heure du prochain relevé prévu), `walk`
+(`null` sans trajet à pied) et, pour la
+[collecte intelligente](configuration.md#collecte-intelligente) :
+`interest` (`hot`, `warm`, `cold`, `suspended`, `manual`),
+`interest_reason`, `poll_interval` (secondes, `null` sans relevé
+périodique), `freshness` (`fresh`, `recent`, `stale`, `restored`, `none`)
+et `data_age` (secondes depuis le plus ancien relevé affiché). Les cartes
+peuvent s'en servir pour signaler des données anciennes ; elles n'ont rien à
+appeler pour autant. `walk` :
 
 ```json
 {"minutes": 8, "distance_m": 580, "margin": 2, "warn_before": 5, "source": "estimate"}
 ```
 
-`walk` n'est pas enregistré par le recorder, comme le tableau des départs.
+`walk`, `poll_interval`, `freshness` et `data_age` ne sont pas enregistrés par
+le recorder, comme le tableau des départs.

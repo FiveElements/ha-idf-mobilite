@@ -1,6 +1,6 @@
 # Actions
 
-L'intégration enregistre deux actions, utilisables dans les automatisations,
+L'intégration enregistre quatre actions, utilisables dans les automatisations,
 les scripts et *Outils de développement → Actions*.
 
 ## `idf_mobilite.get_departures`
@@ -68,19 +68,53 @@ actions:
 ## `idf_mobilite.refresh`
 
 Relève tout de suite les départs de tous les quais des arrêts actifs (un appel
-`stop-monitoring` par quai).
+`stop-monitoring` par quai), ou ceux des arrêts donnés par `device_id`.
 
 | Champ | Requis | Défaut | Rôle |
 | --- | --- | --- | --- |
 | `config_entry_id` | non | toutes les entrées chargées | Entrée (clé API) à actualiser. |
+| `device_id` | non | | Arrêt(s) à relever, eux seuls ; ils deviennent chauds quelques minutes (voir [Collecte intelligente](configuration.md#collecte-intelligente)). |
 | `include_messages` | non | `false` | Relit aussi l'info trafic ; le flux réseau partagé n'est retéléchargé que s'il est dû. |
 
 Garde-fous de quota, sous forme d'erreurs traduites :
 
 - **moins de 20 s** après le dernier relevé : refusé (`refresh_too_soon`) ;
-  une automatisation en boucle ne peut pas dépasser trois relevés par minute ;
+  une automatisation en boucle ne peut pas dépasser trois relevés par minute.
+  Avec `device_id`, un quai relevé il y a moins de 20 s est simplement sauté ;
 - pendant une **pause demandée par PRIM** (réponse 429 sur les départs) :
   refusé (`rate_limited`), avec l'heure de reprise.
 
 Un arrêt dont l'[interrupteur d'interrogation](configuration.md#couper-linterrogation-dun-arret)
 est coupé n'est pas relevé.
+
+## `idf_mobilite.watch`
+
+Garde des arrêts **chauds** pendant un moment : avant de partir, pendant un
+trajet, quand un écran mural s'allume. Un arrêt dont le dernier relevé est plus
+ancien que l'intervalle chaud est relevé tout de suite (dans la limite de 20 s
+entre deux relevés d'un quai et du quota).
+
+| Champ | Requis | Défaut | Rôle |
+| --- | --- | --- | --- |
+| `device_id` | oui | | Appareil(s) d'arrêt de l'intégration. |
+| `minutes` | non | 30 | Durée, de 1 à 240 min ; `0` annule une surveillance en cours. |
+
+Une nouvelle surveillance ne raccourcit pas une surveillance plus longue déjà
+en cours. Elle compte aussi pour l'[apprentissage des habitudes](configuration.md#habitudes).
+
+```yaml
+actions:
+  - action: idf_mobilite.watch
+    data:
+      device_id: 0123456789abcdef0123456789abcdef
+      minutes: 20
+```
+
+## `idf_mobilite.reset_learning`
+
+Efface les [habitudes apprises](configuration.md#habitudes) des arrêts donnés,
+ou de tous les arrêts sans `device_id`. Aucune requête.
+
+| Champ | Requis | Défaut | Rôle |
+| --- | --- | --- | --- |
+| `device_id` | non | tous les arrêts | Appareil(s) d'arrêt dont oublier les habitudes. |

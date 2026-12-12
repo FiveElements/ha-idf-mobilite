@@ -8,12 +8,16 @@
 | `walk.py` | Marche sans requête : distance (haversine × détour), temps, heure de départ conseillée, prochain départ atteignable. Aucun import Home Assistant ; ne journalise rien. |
 | `events.py` | Détection des événements d'un arrêt par comparaison avec l'évaluation précédente (perturbations, suppressions, retards, départ à pied). Aucun import Home Assistant. |
 | `feed.py` | Le flux d'info trafic du réseau, un seul pour toute l'instance, décodé hors de la boucle d'événements. |
-| `coordinator.py` | Deux coordinateurs par entrée : départs (quais dus, intervalle adaptatif, recalcul chaque minute, référentiel des lignes 24 h) et messages (flux réseau, repli Navitia). |
+| `collector.py` | Collecte intelligente sans requête : niveau de chaque arrêt d'après ses signaux, intervalle de chaque quai (mode, interrogation adaptative, ±10 %), plan d'un réveil (4 relevés au plus), dégradation selon le quota, compteurs du jour, sauvegarde des tableaux. Aucun import Home Assistant. |
+| `habits.py` | Habitudes par quart d'heure de la semaine (décroissance 28 jours), rien d'autre que des indices, des poids et des dates. Aucun import Home Assistant. |
+| `demand.py` | Signaux de la maison : entités de demande, zones de présence, automatisations qui lisent un arrêt, surveillance (`watch`), apprentissage des habitudes, réparation proposée aux entrées en interrogation désactivée. |
+| `repairs.py` | Correction de la réparation « collecte intelligente » : mode, zone de présence, interrogation réactivée. |
+| `coordinator.py` | Deux coordinateurs par entrée : départs (exécute le plan du collecteur, recalcul chaque minute, tableaux restaurés au démarrage, référentiel des lignes 24 h) et messages (flux réseau à l'intervalle du niveau le plus haut, repli Navitia). |
 | `issues.py` | Réparations « quota bientôt épuisé » et « quota épuisé ». |
 | `entity.py` | Un appareil de service par sous-entrée d'arrêt, et l'appareil « API PRIM ». |
 | `sensor.py`, `binary_sensor.py`, `event.py`, `switch.py` | Les entités d'un arrêt (dont l'entité d'événements et l'interrupteur d'interrogation) et les capteurs de quota. |
-| `services.py` | Actions `get_departures` (depuis le cache) et `refresh` (délai minimal, pause de quota). |
-| `config_flow.py` | Clé, ré-authentification, reconfiguration, options, sous-entrées d'arrêt (dont la section « Trajet à pied » et le remplacement d'une zone muette par ses quais). |
+| `services.py` | Actions `get_departures` (depuis le cache), `refresh` (délai minimal, pause de quota, par arrêt), `watch` et `reset_learning`. |
+| `config_flow.py` | Clé, ré-authentification, reconfiguration, options (dont le mode de collecte), sous-entrées d'arrêt (dont les sections « Trajet à pied » et « Collecte intelligente », et le remplacement d'une zone muette par ses quais). |
 | `diagnostics.py` | Diagnostics, clé, coordonnées et distance à pied masquées. |
 
 ```mermaid
@@ -23,6 +27,8 @@ flowchart LR
   PRIM -.->|line_reports, repli| M
   F --> M[Coordinateur messages]
   OD[(Open data IDFM)] -->|referentiel-des-lignes, arrets-lignes| D
+  H[Signaux de la maison] --> C[Collecteur]
+  C -->|plan| D
   M --> D
   D --> S1[Prochain départ]
   D --> S2[Minutes, retard, statut, marche]

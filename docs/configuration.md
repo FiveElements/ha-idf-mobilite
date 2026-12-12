@@ -39,11 +39,12 @@ Bouton **Ajouter un arrêt** sur la page de l'intégration.
 | Lignes à afficher | Filtre ; sans sélection, toutes les lignes de l'arrêt. Les messages trafic suivent ce filtre. |
 | Nombre de départs | Départs conservés dans l'attribut `departures` (1 à 30). |
 | Trajet à pied depuis la maison | Section repliée, voir [Trajet à pied](#trajet-a-pied). |
+| Collecte intelligente | Section repliée : entités de demande (« Actualiser souvent quand ») et zone de présence de l'arrêt, voir [Collecte intelligente](#collecte-intelligente). |
 
 Un arrêt dont un quai est déjà suivi par un autre arrêt est refusé : ce quai
 serait interrogé deux fois.
 
-Un arrêt se modifie (nom, lignes, nombre de départs, trajet à pied) par
+Un arrêt se modifie (nom, lignes, nombre de départs, trajet à pied, collecte) par
 **Reconfigurer** sur sa sous-entrée, et se supprime de la même façon : son
 appareil part avec lui.
 
@@ -83,12 +84,107 @@ n'est pas proposé dans cette version.
 | Messages trafic | 300 s | 120–3600 s | Un seul téléchargement de l'info trafic **de tout le réseau**, partagé par tous les arrêts. |
 | Interrogation adaptative | activée | | Relève moins souvent un quai dont le prochain départ est loin (5 min au-delà de 20 min, 15 min au-delà d'une heure ou sans départ). |
 | Seuil de retard | 5 min | 1–30 min | Retard à partir duquel l'événement `departure_delayed` est émis, puis à chaque palier de cette taille. |
+| Collecte | équilibré | économe, équilibré, réactif | Intervalles par niveau de collecte (voir [Collecte intelligente](#collecte-intelligente)). |
+| Apprendre les habitudes | activé | | Retient localement les heures où les arrêts sont demandés, pour les actualiser à l'avance. |
+| Zone de présence par défaut | Maison | une zone ou vide | Zone dont l'occupation rend un arrêt tiède quand il n'en a pas d'autre. Vide pour une entrée créée avant la collecte intelligente. |
 
 Les quotas PRIM sont lus dans les réponses : les capteurs de l'appareil « API
 PRIM » montrent ce qu'il reste, et une réparation prévient quand le quota ne
 tiendra pas la journée. Sans interrogation adaptative, multipliez le nombre de
 quais par le nombre de relevés quotidiens (1 440 à 60 s) pour vérifier qu'il
 tient.
+
+## Collecte intelligente
+
+Chaque arrêt a un **niveau de collecte**, recalculé à chaque plan à partir de
+signaux de la maison, sans aucune requête :
+
+| Niveau | Quand | Économe | Équilibré (défaut) | Réactif |
+| --- | --- | --- | --- | --- |
+| Chaud | trajet en cours ou imminent | intervalle Départs, 90 s au moins | intervalle Départs | moitié de l'intervalle Départs, 30 s au moins |
+| Tiède | quelqu'un est dans la zone de présence, habitude moyenne, arrêt lu par une automatisation | 5 min | 2 min | 1 min |
+| Froid | aucun signal actif | 15 min | 15 min | 5 min |
+| Suspendu | interrupteur « Interrogation » coupé ; en mode économe, personne dans la zone de présence et aucune habitude proche | jamais | jamais | jamais |
+| À la demande | interrogation désactivée dans les options système | sur demande | sur demande | sur demande |
+
+Un arrêt **sans aucun signal configuré** (ni entité de demande, ni zone de
+présence, avec au moins une personne suivie) est relevé comme avant : chaud en
+mode équilibré et réactif, froid en mode économe. À l'intérieur d'un niveau,
+l'interrogation adaptative allonge encore l'intervalle d'un quai dont le
+prochain départ est loin, et chaque intervalle varie de ±10 % pour ne pas
+synchroniser les quais.
+
+Les signaux, du plus fort au plus faible (la première règle qui s'applique
+décide) :
+
+1. **Interrupteur « Interrogation » coupé** : suspendu, rien ne le rallume.
+2. **Demande explicite** (`homeassistant.update_entity` sur une entité de
+   l'arrêt, [`idf_mobilite.refresh`](actions.md#idf_mobiliterefresh) avec
+   `device_id`) : relevé tout de suite, puis chaud 5 min (10 min en réactif).
+3. **Surveillance** ([`idf_mobilite.watch`](actions.md#idf_mobilitewatch)) :
+   chaud pendant la durée demandée.
+4. **Entités de demande** de l'arrêt (section « Collecte intelligente » de
+   l'arrêt) : planning, interrupteur, `input_boolean`, capteur binaire,
+   calendrier ou minuteur. Tant que l'une est active (`on`, minuteur
+   `active`), l'arrêt est chaud. Une entité indisponible compte comme
+   inactive. Contrairement à l'interrupteur « Interrogation », une entité de
+   demande éteinte ne coupe pas l'arrêt : il redevient tiède ou froid.
+5. **Habitude** apprise (voir plus bas) : chaud à l'heure habituelle, et à
+   l'avance (au moins le temps de marche + 5 min).
+6. **Présence** : quelqu'un dans la zone de présence de l'arrêt (sinon la zone
+   par défaut des options) → tiède. La zone est ignorée tant qu'aucune
+   personne (`person.*`) n'a d'état connu.
+7. **Automatisation** activée qui lit une entité ou l'appareil de l'arrêt :
+   tiède au moins.
+
+Le capteur « Niveau de collecte » de l'arrêt (diagnostic) montre le niveau, sa
+raison (`reason`), l'intervalle, le prochain relevé et la fraîcheur des
+données ; « Intervalle de relevé » (désactivé par défaut) donne l'intervalle
+en secondes. L'appareil « API PRIM » compte les **requêtes du jour** et les
+**requêtes économisées** par rapport à un relevé fixe de tous les quais.
+
+L'info trafic suit le niveau le plus haut des arrêts de l'entrée : intervalle
+des messages tel quel quand un arrêt est chaud, multiplié ensuite (×2 tiède et
+×6 froid en équilibré), et plus aucun téléchargement quand tous les arrêts sont
+suspendus.
+
+Garanties inchangées : jamais de rafale (4 relevés au plus par réveil, les
+autres étalés), une réponse 429 ne bloque que son API, un quai en erreur ne
+vide pas le tableau, `update_entity` relève toujours (sauf moins de 20 s
+après le relevé précédent du même quai). Quand le quota journalier ne tiendrait
+pas, les niveaux sont dégradés dans l'ordre : froid suspendu, tiède allongé,
+chaud allongé (3 min au plus), tiède suspendu, puis tout est étiré.
+
+### Habitudes
+
+Avec **Apprendre les habitudes** (activé par défaut), l'intégration retient les
+quarts d'heure de la semaine où un arrêt est demandé : demande explicite,
+surveillance, entité de demande qui s'active, départ de la zone de présence.
+Un quart d'heure compte après 3 jours distincts (le même jour de la semaine,
+ou les jours de semaine / de week-end ensemble) ; le poids d'un jour est divisé
+par deux tous les 28 jours. Il faut donc une à deux semaines avant qu'une
+habitude rende un arrêt chaud.
+
+Seuls des numéros de quart d'heure, des poids et des dates sont enregistrés,
+dans `.storage/idf_mobilite.<entrée>.habits`, sur cette instance seulement :
+rien n'est envoyé ni publié, et les diagnostics n'en donnent qu'un résumé.
+[`idf_mobilite.reset_learning`](actions.md#idf_mobilitereset_learning) efface
+les habitudes d'un arrêt ou de tous ; désactiver l'option efface le fichier.
+
+### Au démarrage
+
+Les tableaux sont enregistrés (`.storage/idf_mobilite.<entrée>.collector`,
+toutes les 2 min au plus et à l'arrêt) et réaffichés au redémarrage s'ils ont
+moins de 30 min (fraîcheur `restored`) : pas de rafale de requêtes au
+démarrage, chaque quai reprend son propre calendrier, étalé sur 30 s.
+
+### Non proposé : signal des tableaux de bord affichés
+
+Rendre un arrêt chaud quand une carte est à l'écran demanderait aux cartes
+d'appeler Home Assistant (abonnement websocket). Les cartes ne font aucun appel
+et ne lisent que les attributs : ce signal n'est pas proposé. Pour un écran
+mural, une entité de demande (planning, présence d'un écran allumé) fait le
+même effet.
 
 ## Couper l'interrogation d'un arrêt
 
@@ -108,10 +204,19 @@ arrête tous les relevés automatiques (l'attribut `polling` passe à `false`).
 Une automatisation décide alors quand relever, par exemple seulement le matin
 en semaine (voir les [exemples](exemples.md#releves-a-la-demande)) :
 
-- `homeassistant.update_entity` sur une entité d'arrêt relève tous les quais ;
+- `homeassistant.update_entity` sur une entité d'arrêt relève tous les quais de
+  l'entrée (en mode actif, seulement ceux de l'arrêt) ;
 - sur « Messages trafic » ou « Perturbation », il relève l'info trafic ;
 - l'action [`idf_mobilite.refresh`](actions.md#idf_mobiliterefresh) relève
   tout, avec un délai minimal de 20 s entre deux relevés.
 
 Le prochain départ et les minutes restantes continuent d'être recalculés chaque
-minute à partir du dernier relevé.
+minute à partir du dernier relevé. Le niveau de collecte de chaque arrêt est
+alors « À la demande ».
+
+La collecte intelligente fait souvent le même travail sans automatisation : une
+entité de demande (planning des trajets) ou une zone de présence par arrêt.
+Quand une entrée en interrogation désactivée reçoit au moins 30 demandes sur
+3 jours différents en une semaine, une **réparation** le propose : la corriger
+choisit un mode de collecte et une zone de présence, puis réactive
+l'interrogation. L'ignorer ne change rien.
