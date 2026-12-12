@@ -11,6 +11,7 @@ from pytest_homeassistant.common import MockConfigEntry
 from custom_components.idf_mobilite.config_flow import StopSubentryFlow
 from custom_components.idf_mobilite.const import (
     CONF_ADAPTIVE_POLLING,
+    CONF_DELAY_THRESHOLD,
     CONF_LINES,
     CONF_MAX_DEPARTURES,
     CONF_MESSAGE_INTERVAL,
@@ -18,6 +19,7 @@ from custom_components.idf_mobilite.const import (
     CONF_QUAY_COORDS,
     CONF_SCAN_INTERVAL,
     CONF_STOP_LINES,
+    CONF_WALK,
     DOMAIN,
     SUBENTRY_STOP,
 )
@@ -34,7 +36,9 @@ from .conftest import (
     QUAY_A,
     QUAY_B,
     FakeServers,
+    stop_monitoring,
     stop_subentry,
+    visit,
 )
 
 
@@ -205,6 +209,7 @@ async def test_options(
             CONF_SCAN_INTERVAL: 120.0,
             CONF_MESSAGE_INTERVAL: 600.0,
             CONF_ADAPTIVE_POLLING: False,
+            CONF_DELAY_THRESHOLD: 7.0,
         },
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
@@ -213,7 +218,9 @@ async def test_options(
         CONF_SCAN_INTERVAL: 120,
         CONF_MESSAGE_INTERVAL: 600,
         CONF_ADAPTIVE_POLLING: False,
+        CONF_DELAY_THRESHOLD: 7,
     }
+    assert loaded.runtime_data.departures.delay_threshold == 7
     departures = loaded.runtime_data.departures
     assert departures.update_interval.total_seconds() == 120
     assert departures.adaptive is False
@@ -254,9 +261,20 @@ async def test_add_stop_by_search(
     assert result["title"] == "Gare Démo RER"
     assert result["data"][CONF_MONITORING_REFS] == ["STIF:StopArea:SP:900010:"]
     assert result["data"][CONF_MAX_DEPARTURES] == 5
-    # Kept for the walking time to come, from the search row.
+    # Kept for the walking time, from the search row.
     assert result["data"][CONF_QUAY_COORDS] == {
         "STIF:StopArea:SP:900010:": {"latitude": 0.25, "longitude": 0.5}
+    }
+    # Walking on by default.
+    assert result["data"][CONF_WALK] == {
+        "enabled": True,
+        "origin": "zone.home",
+        "mode": "estimate",
+        "speed": 4.5,
+        "detour": 1.3,
+        "margin": 2,
+        "warn_before": 5,
+        "alert_lines": [],
     }
     await hass.async_block_till_done()
     assert len(loaded.subentries) == 2
@@ -489,3 +507,191 @@ async def test_reconfigure_stop_labels_without_coordinator(
     result = await entry.start_subentry_reconfigure_flow(hass, subentry_id)
     options = result["data_schema"].schema[CONF_LINES].config["options"]
     assert {o["label"] for o in options} == {"999", "T9"}
+
+
+async def _configure_by_search(
+    hass: HomeAssistant, entry: MockConfigEntry
+) -> dict[str, Any]:
+    result = await _start_stop_flow(hass, entry)
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {"query": "Gare Démo RER"}
+    )
+    return await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {"stop": "Gare Démo RER|Paris"}
+    )
+
+
+# Adding a subentry schedules a delayed write of the config entries store.
+@pytest.mark.parametrize("expected_lingering_timers", [True])
+async def test_add_stop_walk_settings(
+    hass: HomeAssistant, servers: FakeServers, loaded: MockConfigEntry
+) -> None:
+    result = await _configure_by_search(hass, loaded)
+    walk = result["data_schema"].schema[CONF_WALK]
+    assert walk.options == {"collapsed": True}
+    base = {"name": "RER", CONF_MAX_DEPARTURES: 5}
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {**base, CONF_WALK: {"mode": "manual"}}
+    )
+    assert result["errors"] == {"base": "walk_minutes_required"}
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {**base, CONF_WALK: {"origin": "zone.absente"}}
+    )
+    assert result["errors"] == {"base": "origin_not_found"}
+    hass.states.async_set("zone.travail", "0", {"latitude": 0.1, "longitude": 0.1})
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"],
+        {
+            **base,
+            CONF_WALK: {
+                "origin": "zone.travail",
+                "mode": "manual",
+                "walk_minutes": 4.0,
+                "speed": 5.0,
+                "margin": 1.0,
+                "warn_before": 0.0,
+                "alert_lines": ["C09003"],
+            },
+        },
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"][CONF_WALK] == {
+        "enabled": True,
+        "origin": "zone.travail",
+        "mode": "manual",
+        "walk_minutes": 4,
+        "speed": 5.0,
+        "detour": 1.3,
+        "margin": 1,
+        "warn_before": 0,
+        "alert_lines": ["C09003"],
+    }
+    await hass.async_block_till_done()
+
+
+# Adding a subentry schedules a delayed write of the config entries store.
+@pytest.mark.parametrize("expected_lingering_timers", [True])
+async def test_add_stop_by_id_gets_coordinates(
+    hass: HomeAssistant, servers: FakeServers, loaded: MockConfigEntry
+) -> None:
+    servers.set(
+        "arrets-lignes",
+        (
+            200,
+            {
+                "results": [
+                    {"stop_id": "IDFM:900003", "pointgeo": {"lat": 0.1, "lon": 0.2}}
+                ]
+            },
+        ),
+    )
+    result = await _start_stop_flow(hass, loaded)
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {"query": "IDFM:900003"}
+    )
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {"name": "Quai", CONF_MAX_DEPARTURES: 8}
+    )
+    assert result["data"][CONF_QUAY_COORDS] == {
+        "STIF:StopPoint:Q:900003:": {"latitude": 0.1, "longitude": 0.2}
+    }
+    [call] = servers.calls_to("arrets-lignes")
+    assert call.params["where"] == 'stop_id in ("IDFM:900003")'
+    await hass.async_block_till_done()
+
+
+# Adding a subentry schedules a delayed write of the config entries store.
+@pytest.mark.parametrize("expected_lingering_timers", [True])
+async def test_add_empty_stop_area_by_id_offers_its_quays(
+    hass: HomeAssistant, servers: FakeServers, loaded: MockConfigEntry
+) -> None:
+    servers.departures["STIF:StopPoint:Q:900011:"] = lambda: stop_monitoring(
+        visit(LINE_TRAM, "Terminus Nord", 4)
+    )
+    result = await _start_stop_flow(hass, loaded)
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {"query": "STIF:StopArea:SP:900010:"}
+    )
+    assert result["step_id"] == "configure"
+    [zone_call] = servers.calls_to("/arrets/")
+    assert zone_call.params["where"] == 'zdaid="900010"'
+    polled = {c.params["MonitoringRef"] for c in servers.calls_to("stop-monitoring")}
+    # The malicious quay id never reaches PRIM.
+    assert polled >= {
+        "STIF:StopArea:SP:900010:",
+        "STIF:StopPoint:Q:900011:",
+        "STIF:StopPoint:Q:900012:",
+    }
+    assert not any("Malicious" in ref or '"' in ref for ref in polled)
+    options = result["data_schema"].schema[CONF_LINES].config["options"]
+    assert [o["value"] for o in options] == [LINE_TRAM]
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {"name": "", CONF_MAX_DEPARTURES: 8}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    # Only the quay with departures replaces the silent stop area.
+    assert result["data"][CONF_MONITORING_REFS] == ["STIF:StopPoint:Q:900011:"]
+    assert result["data"][CONF_QUAY_COORDS] == {
+        "STIF:StopPoint:Q:900011:": {"latitude": 0.003, "longitude": 0.001}
+    }
+    assert result["title"] == "Gare Démo"
+    await hass.async_block_till_done()
+
+
+async def test_stop_area_quays_unavailable(
+    hass: HomeAssistant, servers: FakeServers, loaded: MockConfigEntry
+) -> None:
+    servers.set("arrets", (503, {}))
+    result = await _start_stop_flow(hass, loaded)
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {"query": "STIF:StopArea:SP:900010:"}
+    )
+    assert result["step_id"] == "configure"
+    assert CONF_MONITORING_REFS not in result["data_schema"].schema
+
+
+async def test_reconfigure_walk_and_backfill(
+    hass: HomeAssistant, servers: FakeServers
+) -> None:
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_API_KEY: API_KEY},
+        subentries_data=[stop_subentry(**{CONF_QUAY_COORDS: {}})],
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    servers.set(
+        "arrets-lignes",
+        (
+            200,
+            {
+                "results": [
+                    {"stop_id": "IDFM:900001", "stop_lat": "0.004", "stop_lon": "0.002"}
+                ]
+            },
+        ),
+    )
+    [subentry_id] = entry.subentries
+    result = await entry.start_subentry_reconfigure_flow(hass, subentry_id)
+    alert = result["data_schema"].schema[CONF_WALK].schema.schema
+    assert "alert_lines" in alert
+    base = {"name": "Gare Démo", CONF_MAX_DEPARTURES: 10}
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {**base, CONF_WALK: {"mode": "manual"}}
+    )
+    assert result["errors"] == {"base": "walk_minutes_required"}
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"],
+        {**base, CONF_WALK: {"mode": "estimate", "warn_before": 10.0}},
+    )
+    assert result["reason"] == "reconfigure_successful"
+    await hass.async_block_till_done()
+    subentry = entry.subentries[subentry_id]
+    assert subentry.data[CONF_WALK]["warn_before"] == 10
+    assert subentry.data[CONF_QUAY_COORDS] == {
+        QUAY_A: {"latitude": 0.004, "longitude": 0.002}
+    }
+    # The form shows the stored walk again.
+    result = await entry.start_subentry_reconfigure_flow(hass, subentry_id)
+    assert result["type"] is FlowResultType.FORM

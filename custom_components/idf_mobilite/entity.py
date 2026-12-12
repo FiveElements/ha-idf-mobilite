@@ -2,12 +2,32 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from homeassistant.config_entries import ConfigSubentry
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
+from homeassistant.util import dt as dt_util
 
-from .const import ATTRIBUTION, CONF_COMMUNE, DOMAIN, MANUFACTURER, PRIM_PORTAL_URL
-from .coordinator import DeparturesCoordinator, StopData
+from .const import (
+    ATTRIBUTION,
+    CONF_COMMUNE,
+    CONF_WALK,
+    DOMAIN,
+    MANUFACTURER,
+    PRIM_PORTAL_URL,
+)
+from .coordinator import DeparturesCoordinator, StopData, WalkSettings
+from .walk import leave_in
+
+
+def walk_enabled(subentry: ConfigSubentry) -> bool:
+    """Return True when a stop has the walking entities.
+
+    Read at setup: changing it goes through the reconfiguration, which
+    reloads the entry.
+    """
+    return WalkSettings.from_data(subentry.data.get(CONF_WALK)).enabled
 
 
 def api_device_info(entry_id: str) -> DeviceInfo:
@@ -74,3 +94,35 @@ class TrafficEntity(IdfMobiliteEntity):
         if not self.enabled:
             return
         await self.coordinator.messages.async_request_refresh()
+
+
+class WalkEntity(IdfMobiliteEntity):
+    """An entity about walking to the stop.
+
+    Re-rendered every minute with the board (no request), so "leave in"
+    counts down between two polls.
+    """
+
+    @property
+    def walk(self) -> dict[str, Any] | None:
+        """Return the walk summary of the stop."""
+        data = self.stop_data
+        return data.walk if data else None
+
+    @property
+    def target(self) -> dict[str, Any] | None:
+        """Return the first departure one can still walk to."""
+        data = self.stop_data
+        return data.reachable if data else None
+
+    @property
+    def leave_in(self) -> int | None:
+        """Return the minutes before leaving for that departure."""
+        target = self.target
+        when = dt_util.parse_datetime(target["leave_at"]) if target else None
+        return leave_in(when, dt_util.utcnow()) if when else None
+
+    @property
+    def available(self) -> bool:
+        """Return True while walking is computed for the stop."""
+        return super().available and self.walk is not None

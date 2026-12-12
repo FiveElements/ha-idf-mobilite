@@ -19,6 +19,7 @@ from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
 from email.utils import parsedate_to_datetime
 import logging
+import re
 import time
 from typing import Any, Final, Literal, cast
 
@@ -26,6 +27,7 @@ import aiohttp
 
 from .const import OPENDATA_BASE_URL, PRIM_BASE_URL
 from .parser import line_ref
+from .walk import Coords, coords_from_row
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -43,6 +45,9 @@ _LINES_PER_QUERY = 50
 # One row per (stop, line) pair: a large interchange alone fills a page, so a
 # search reads a few pages, but no more than a form can show.
 _SEARCH_PAGES = 5
+# The only stop ids a coordinates query accepts: nothing else can enter the
+# ODSQL literal.
+_STOP_ID_RE: Final = re.compile(r"IDFM:(?:monomodalStopPlace:)?[0-9]+")
 
 type ApiName = Literal[
     "stop_monitoring", "general_message", "navitia", "disruptions_bulk"
@@ -655,6 +660,46 @@ class OpenDataClient:
             if len(batch) < _OPENDATA_PAGE:
                 break
         return rows
+
+    async def stop_coordinates(self, stop_ids: list[str]) -> dict[str, Coords]:
+        """Return the position of stops, by open data stop id.
+
+        Only IDFM:<digits> and IDFM:monomodalStopPlace:<digits> ids enter
+        the ODSQL literal; anything else is dropped. A stop has one row per
+        line: the first valid position wins.
+        """
+        result: dict[str, Coords] = {}
+        ids = sorted({i for i in stop_ids if _STOP_ID_RE.fullmatch(i)})
+        for start in range(0, len(ids), _LINES_PER_QUERY):
+            quoted = ",".join(f'"{i}"' for i in ids[start : start + _LINES_PER_QUERY])
+            rows = await self._records(
+                "arrets-lignes",
+                {
+                    "where": f"stop_id in ({quoted})",
+                    "select": "stop_id,stop_lat,stop_lon,pointgeo",
+                    "limit": str(_OPENDATA_PAGE),
+                },
+            )
+            for row in rows:
+                stop_id = row.get("stop_id")
+                if not isinstance(stop_id, str) or stop_id not in ids:
+                    continue
+                if stop_id not in result and (coords := coords_from_row(row)):
+                    result[stop_id] = coords
+        return result
+
+    async def quays_of_zone(self, zone_id: str) -> list[dict[str, Any]]:
+        """Return the quays (arrets rows) of a stop area, by its number."""
+        if not (zone_id.isascii() and zone_id.isdigit()):
+            return []
+        return await self._records(
+            "arrets",
+            {
+                "where": f'zdaid="{zone_id}"',
+                "select": "arrid,arrname,arrtype,arrgeopoint",
+                "limit": str(_OPENDATA_PAGE),
+            },
+        )
 
     async def lines_info(self, line_ids: list[str]) -> dict[str, dict[str, Any]]:
         """Return the reference data (name, mode, colours) of lines."""

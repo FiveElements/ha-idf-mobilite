@@ -46,6 +46,21 @@
       },
       "quota_disruptions_bulk": {
         "default": "mdi:gauge"
+      },
+      "walk_distance": {
+        "default": "mdi:map-marker-distance"
+      },
+      "walk_time": {
+        "default": "mdi:walk"
+      },
+      "next_reachable_departure": {
+        "default": "mdi:bus-clock"
+      },
+      "leave_at": {
+        "default": "mdi:clock-start"
+      },
+      "leave_in": {
+        "default": "mdi:timer-sand"
       }
     },
     "binary_sensor": {
@@ -54,7 +69,46 @@
         "state": {
           "off": "mdi:check-circle-outline"
         }
+      },
+      "time_to_leave": {
+        "default": "mdi:walk",
+        "state": {
+          "on": "mdi:run-fast"
+        }
       }
+    },
+    "event": {
+      "events": {
+        "default": "mdi:bell-ring-outline",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "disruption_started": "mdi:alert",
+              "disruption_ended": "mdi:check-circle-outline",
+              "departure_cancelled": "mdi:cancel",
+              "departure_delayed": "mdi:clock-alert-outline",
+              "leave_soon": "mdi:walk",
+              "time_to_leave": "mdi:run-fast"
+            }
+          }
+        }
+      }
+    },
+    "switch": {
+      "polling": {
+        "default": "mdi:sync",
+        "state": {
+          "off": "mdi:sync-off"
+        }
+      }
+    }
+  },
+  "services": {
+    "get_departures": {
+      "service": "mdi:format-list-bulleted"
+    },
+    "refresh": {
+      "service": "mdi:refresh"
     }
   }
 }

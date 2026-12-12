@@ -220,6 +220,21 @@ def monitoring_ref_from_stop_id(stop_id: str) -> str:
     return f"STIF:StopPoint:Q:{code}:"
 
 
+def stop_id_from_monitoring_ref(ref: str) -> str | None:
+    """Return the open data stop_id of a SIRI MonitoringRef, None if none.
+
+    The inverse of monitoring_ref_from_stop_id for quays and stop areas.
+    """
+    match = re.fullmatch(r"STIF:Stop(Point|Area):(Q|SP):(\d+):?", ref.strip())
+    if match is None or not match.group(3).isascii():
+        return None
+    if match.group(1) == "Point" and match.group(2) == "Q":
+        return f"IDFM:{match.group(3)}"
+    if match.group(1) == "Area" and match.group(2) == "SP":
+        return f"IDFM:monomodalStopPlace:{match.group(3)}"
+    return None
+
+
 def _iso(value: datetime | None) -> str | None:
     """Return an ISO string or None."""
     return value.isoformat() if value else None

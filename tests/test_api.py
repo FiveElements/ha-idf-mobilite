@@ -489,3 +489,52 @@ async def test_general_message_kept_for_later() -> None:
     client = _client(servers)
     assert await client.general_message("C09001")
     assert client.quota.snapshot("general_message") is not None
+
+
+async def test_stop_coordinates_filters_and_batches() -> None:
+    servers = FakeServers()
+    rows = [
+        {"stop_id": "IDFM:900001", "stop_lat": "", "stop_lon": ""},
+        {"stop_id": "IDFM:900001", "pointgeo": {"lat": 0.1, "lon": 0.2}},
+        {"stop_id": "IDFM:900001", "pointgeo": {"lat": 0.3, "lon": 0.4}},
+        {
+            "stop_id": "IDFM:monomodalStopPlace:900010",
+            "stop_lat": "0.5",
+            "stop_lon": "0.6",
+        },
+        {"stop_id": "IDFM:999999", "stop_lat": "0.5", "stop_lon": "0.6"},
+        {"stop_id": 12},
+    ]
+    servers.set("arrets-lignes", (200, {"results": rows}))
+    client = OpenDataClient(FakeSession(servers))  # type: ignore[arg-type]
+    wanted = [f"IDFM:{n}" for n in range(800000, 800060)]
+    found = await client.stop_coordinates(
+        [
+            "IDFM:900001",
+            "IDFM:monomodalStopPlace:900010",
+            'IDFM:1") or (1=1',
+            "STIF:StopPoint:Q:900001:",
+            *wanted,
+        ]
+    )
+    assert found == {
+        "IDFM:900001": (0.1, 0.2),
+        "IDFM:monomodalStopPlace:900010": (0.5, 0.6),
+    }
+    calls = servers.calls_to("arrets-lignes")
+    # 62 valid ids: two queries of at most 50.
+    assert len(calls) == 2
+    assert all("1=1" not in call.params["where"] for call in calls)
+    assert calls[0].params["select"] == "stop_id,stop_lat,stop_lon,pointgeo"
+    assert await client.stop_coordinates(["nope"]) == {}
+
+
+async def test_quays_of_zone() -> None:
+    servers = FakeServers()
+    client = OpenDataClient(FakeSession(servers))  # type: ignore[arg-type]
+    rows = await client.quays_of_zone("900010")
+    assert rows
+    [call] = servers.calls_to("/arrets/")
+    assert call.params["where"] == 'zdaid="900010"'
+    assert await client.quays_of_zone('1" or "1') == []
+    assert await client.quays_of_zone("٣") == []

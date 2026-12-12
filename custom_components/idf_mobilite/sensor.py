@@ -10,7 +10,7 @@ from homeassistant.components.sensor import (
     SensorEntity,
     SensorStateClass,
 )
-from homeassistant.const import EntityCategory, UnitOfTime
+from homeassistant.const import EntityCategory, UnitOfLength, UnitOfTime
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.event import async_call_later
@@ -33,7 +33,13 @@ from .const import (
     SUBENTRY_STOP,
 )
 from .coordinator import IdfMobiliteConfigEntry
-from .entity import IdfMobiliteEntity, TrafficEntity, api_device_info
+from .entity import (
+    IdfMobiliteEntity,
+    TrafficEntity,
+    WalkEntity,
+    api_device_info,
+    walk_enabled,
+)
 
 # The coordinators do all the I/O.
 PARALLEL_UPDATES = 0
@@ -72,6 +78,19 @@ async def async_setup_entry(
             ],
             config_subentry_id=subentry.subentry_id,
         )
+        if walk_enabled(subentry):
+            async_add_entities(
+                [
+                    WalkDistanceSensor(coordinator, subentry, "walk_distance"),
+                    WalkTimeSensor(coordinator, subentry, "walk_time"),
+                    NextReachableDepartureSensor(
+                        coordinator, subentry, "next_reachable_departure"
+                    ),
+                    LeaveAtSensor(coordinator, subentry, "leave_at"),
+                    LeaveInSensor(coordinator, subentry, "leave_in"),
+                ],
+                config_subentry_id=subentry.subentry_id,
+            )
     async_add_entities(
         QuotaSensor(entry.entry_id, entry.runtime_data.quota, api, enabled)
         for api, enabled in QUOTA_SENSORS.items()
@@ -107,6 +126,7 @@ class NextDepartureSensor(_NextDepartureEntity, SensorEntity):
             "errors",
             "last_update",
             "next_poll",
+            "walk",
         }
     )
 
@@ -134,10 +154,12 @@ class NextDepartureSensor(_NextDepartureEntity, SensorEntity):
             else None,
             "errors": data.errors if data else [],
             "traffic_status": data.traffic_status if data else "ok",
-            "polling": self.coordinator.polling,
+            "polling": self.coordinator.polling and (data.polling if data else True),
             "next_poll": data.next_poll.isoformat()
             if data and data.next_poll
             else None,
+            # Minutes and a rounded distance, never a coordinate.
+            "walk": dict(data.walk) if data and data.walk else None,
         }
 
 
@@ -293,6 +315,129 @@ class LastUpdateSensor(IdfMobiliteEntity, SensorEntity):
         """Return the errors of the stop."""
         data = self.stop_data
         return {"errors": data.errors if data else []}
+
+
+class WalkDistanceSensor(WalkEntity, SensorEntity):
+    """Walking distance to the nearest quay, rounded to 10 m."""
+
+    _attr_device_class = SensorDeviceClass.DISTANCE
+    _attr_native_unit_of_measurement = UnitOfLength.METERS
+    _attr_suggested_display_precision = 0
+
+    @property
+    def native_value(self) -> int | None:
+        """Return the distance, None when unknown."""
+        walk = self.walk
+        return walk["distance_m"] if walk else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Return how the walk was obtained."""
+        walk = self.walk
+        return {"source": walk["source"] if walk else None}
+
+
+class WalkTimeSensor(WalkEntity, SensorEntity):
+    """Walking time to the nearest quay, in minutes."""
+
+    _attr_device_class = SensorDeviceClass.DURATION
+    _attr_native_unit_of_measurement = UnitOfTime.MINUTES
+    _attr_suggested_display_precision = 0
+
+    @property
+    def native_value(self) -> int | None:
+        """Return the minutes of walk, None when unknown."""
+        walk = self.walk
+        return walk["minutes"] if walk else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Return how the walk was obtained and the margin added."""
+        walk = self.walk
+        return {
+            "source": walk["source"] if walk else None,
+            "margin": walk["margin"] if walk else None,
+        }
+
+
+class NextReachableDepartureSensor(WalkEntity, SensorEntity):
+    """Time of the first departure one can still walk to."""
+
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+
+    @property
+    def native_value(self) -> datetime | None:
+        """Return the time of that departure."""
+        target = self.target
+        return dt_util.parse_datetime(target["expected"]) if target else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Return what that departure is."""
+        target = self.target
+        if target is None:
+            return {}
+        return {
+            "line": target.get("line_label"),
+            "destination": target.get("destination"),
+            "platform": target.get("platform"),
+            "delay": target.get("delay"),
+            "realtime": target.get("realtime"),
+        }
+
+
+class LeaveAtSensor(WalkEntity, SensorEntity):
+    """When to leave for the first departure one can still walk to."""
+
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+
+    @property
+    def native_value(self) -> datetime | None:
+        """Return the advised leaving time."""
+        target = self.target
+        return dt_util.parse_datetime(target["leave_at"]) if target else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Return the departure it is for."""
+        target = self.target
+        if target is None:
+            return {}
+        return {
+            "line": target.get("line_label"),
+            "destination": target.get("destination"),
+            "departure": target.get("expected"),
+        }
+
+
+class LeaveInSensor(WalkEntity, SensorEntity):
+    """Minutes before leaving, counting down every minute without a request.
+
+    No state class: a countdown is not a measurement worth long-term
+    statistics.
+    """
+
+    _attr_device_class = SensorDeviceClass.DURATION
+    _attr_native_unit_of_measurement = UnitOfTime.MINUTES
+    _attr_suggested_display_precision = 0
+
+    @property
+    def native_value(self) -> int | None:
+        """Return the minutes left before leaving."""
+        return self.leave_in
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Return the departure it is for."""
+        target = self.target
+        if target is None:
+            return {}
+        return {
+            "line": target.get("line_label"),
+            "destination": target.get("destination"),
+            "leave_at": target.get("leave_at"),
+            "departure": target.get("expected"),
+        }
 
 
 class QuotaSensor(SensorEntity):

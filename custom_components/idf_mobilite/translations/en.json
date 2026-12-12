@@ -81,6 +81,34 @@
             "monitoring_refs": "With none selected, every platform of the stop is monitored. One PRIM request per platform per cycle.",
             "lines": "With none selected, every line serving the stop is shown.",
             "max_departures": "Departures kept in the attributes of the “Next departure” entity."
+          },
+          "sections": {
+            "walk": {
+              "name": "Walking from home",
+              "description": "Estimates the walk to this stop and when to leave. Computed in Home Assistant: no coordinate is sent anywhere, published or written to the logs.",
+              "data": {
+                "enabled": "Walking time and departure advice",
+                "origin": "Starting point",
+                "mode": "Method",
+                "walk_minutes": "Walking time",
+                "speed": "Walking speed",
+                "detour": "Detour factor",
+                "margin": "Margin",
+                "warn_before": "Warning",
+                "alert_lines": "Lines for alerts"
+              },
+              "data_description": {
+                "enabled": "Adds distance, walking time, next reachable departure, advised leaving time, “Leave in” and “Time to leave” to this stop.",
+                "origin": "Zone you leave from, Home by default.",
+                "mode": "Estimate: straight-line distance × detour factor at your walking speed. Fixed: your own walking time.",
+                "walk_minutes": "Minutes, required by the “Fixed” method.",
+                "speed": "km/h; 4.5 is a typical adult pace.",
+                "detour": "Street distance divided by straight-line distance; 1.3 suits most towns.",
+                "margin": "Minutes added to the walk: reaching the platform, buying a ticket.",
+                "warn_before": "Minutes before the leaving time when “Time to leave” turns on and the “leave_soon” event fires.",
+                "alert_lines": "With none selected, every line shown counts."
+              }
+            }
           }
         },
         "reconfigure": {
@@ -94,13 +122,43 @@
             "name": "Name of the device and prefix of its entities.",
             "lines": "With none selected, every line serving the stop is shown.",
             "max_departures": "Departures kept in the attributes of the “Next departure” entity."
+          },
+          "sections": {
+            "walk": {
+              "name": "Walking from home",
+              "description": "Estimates the walk to this stop and when to leave. Computed in Home Assistant: no coordinate is sent anywhere, published or written to the logs.",
+              "data": {
+                "enabled": "Walking time and departure advice",
+                "origin": "Starting point",
+                "mode": "Method",
+                "walk_minutes": "Walking time",
+                "speed": "Walking speed",
+                "detour": "Detour factor",
+                "margin": "Margin",
+                "warn_before": "Warning",
+                "alert_lines": "Lines for alerts"
+              },
+              "data_description": {
+                "enabled": "Adds distance, walking time, next reachable departure, advised leaving time, “Leave in” and “Time to leave” to this stop.",
+                "origin": "Zone you leave from, Home by default.",
+                "mode": "Estimate: straight-line distance × detour factor at your walking speed. Fixed: your own walking time.",
+                "walk_minutes": "Minutes, required by the “Fixed” method.",
+                "speed": "km/h; 4.5 is a typical adult pace.",
+                "detour": "Street distance divided by straight-line distance; 1.3 suits most towns.",
+                "margin": "Minutes added to the walk: reaching the platform, buying a ticket.",
+                "warn_before": "Minutes before the leaving time when “Time to leave” turns on and the “leave_soon” event fires.",
+                "alert_lines": "With none selected, every line shown counts."
+              }
+            }
           }
         }
       },
       "error": {
         "no_stop_found": "No stop found.",
         "invalid_stop_id": "Unrecognised stop identifier.",
-        "cannot_connect": "Cannot reach IDFM open data."
+        "cannot_connect": "Cannot reach IDFM open data.",
+        "origin_not_found": "This zone does not exist.",
+        "walk_minutes_required": "Enter a walking time for the “Fixed” method."
       },
       "abort": {
         "already_configured": "This stop, or one of its quays, is already monitored.",
@@ -116,13 +174,23 @@
         "data": {
           "scan_interval": "Departures",
           "message_interval": "Traffic messages",
-          "adaptive_polling": "Adaptive polling"
+          "adaptive_polling": "Adaptive polling",
+          "delay_threshold": "Delay threshold"
         },
         "data_description": {
           "scan_interval": "Seconds between two polls of a platform whose next departure is near. Each platform costs one PRIM request per poll.",
           "message_interval": "Seconds between two refreshes of the network-wide traffic feed (one PRIM request shared by every stop, line and API key).",
-          "adaptive_polling": "Poll a platform less often while its next departure is far away (every 5 min beyond 20 min, every 15 min beyond an hour or with no departure)."
+          "adaptive_polling": "Poll a platform less often while its next departure is far away (every 5 min beyond 20 min, every 15 min beyond an hour or with no departure).",
+          "delay_threshold": "Delay from which the “Departure delayed” event fires, then again at each further step of that size."
         }
+      }
+    }
+  },
+  "selector": {
+    "walk_mode": {
+      "options": {
+        "estimate": "Estimate",
+        "manual": "Fixed"
       }
     }
   },
@@ -280,6 +348,34 @@
             "name": "Observed at"
           }
         }
+      },
+      "walk_distance": {
+        "name": "Walking distance",
+        "state_attributes": {
+          "source": {
+            "name": "Source"
+          }
+        }
+      },
+      "walk_time": {
+        "name": "Walking time",
+        "state_attributes": {
+          "source": {
+            "name": "Source"
+          },
+          "margin": {
+            "name": "Margin"
+          }
+        }
+      },
+      "next_reachable_departure": {
+        "name": "Next reachable departure"
+      },
+      "leave_at": {
+        "name": "Leave at"
+      },
+      "leave_in": {
+        "name": "Leave in"
       }
     },
     "binary_sensor": {
@@ -296,6 +392,73 @@
             "name": "Titles"
           }
         }
+      },
+      "time_to_leave": {
+        "name": "Time to leave"
+      }
+    },
+    "event": {
+      "events": {
+        "name": "Events",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "disruption_started": "Disruption started",
+              "disruption_ended": "Disruption ended",
+              "departure_cancelled": "Departure cancelled",
+              "departure_delayed": "Departure delayed",
+              "leave_soon": "Leave soon",
+              "time_to_leave": "Time to leave"
+            }
+          }
+        }
+      }
+    },
+    "switch": {
+      "polling": {
+        "name": "Polling"
+      }
+    }
+  },
+  "services": {
+    "get_departures": {
+      "name": "Get departures",
+      "description": "Returns the next departures of the chosen stops from the last poll (no PRIM request).",
+      "fields": {
+        "device_id": {
+          "name": "Stops",
+          "description": "Stop devices of the integration."
+        },
+        "lines": {
+          "name": "Lines",
+          "description": "Line labels (T9, RER Z, Z) or IDFM ids (C09001); empty for every line."
+        },
+        "destination": {
+          "name": "Destination",
+          "description": "Part of the destination name; empty for every destination."
+        },
+        "limit": {
+          "name": "Maximum",
+          "description": "Departures returned per stop."
+        },
+        "include_not_running": {
+          "name": "Include departures not running",
+          "description": "Also return cancelled, departed or no-boarding departures."
+        }
+      }
+    },
+    "refresh": {
+      "name": "Refresh",
+      "description": "Polls the departures now (and, optionally, the traffic messages). Refused within 20 s of a poll or while PRIM asks to wait.",
+      "fields": {
+        "config_entry_id": {
+          "name": "API key",
+          "description": "Entry to refresh; empty for every entry."
+        },
+        "include_messages": {
+          "name": "Traffic messages too",
+          "description": "Also re-read the traffic messages (the shared network feed is downloaded again only when due)."
+        }
       }
     }
   },
@@ -305,6 +468,21 @@
     },
     "invalid_auth": {
       "message": "PRIM rejects the API key."
+    },
+    "device_not_found": {
+      "message": "Device {device_id} is not an Île-de-France Mobilités stop."
+    },
+    "entry_not_found": {
+      "message": "Entry {entry_id} is not an Île-de-France Mobilités entry."
+    },
+    "entry_not_loaded": {
+      "message": "The integration of this stop is not loaded."
+    },
+    "rate_limited": {
+      "message": "PRIM asked to wait: polling is paused until {until}."
+    },
+    "refresh_too_soon": {
+      "message": "Last poll less than {seconds} s ago: try again later."
     }
   },
   "issues": {

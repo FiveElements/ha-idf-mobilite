@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Mapping
+from dataclasses import dataclass, field
 import logging
 from typing import Any
 
@@ -18,9 +20,12 @@ from homeassistant.config_entries import (
 )
 from homeassistant.const import CONF_API_KEY
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.data_entry_flow import section
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.selector import (
     BooleanSelector,
+    EntitySelector,
+    EntitySelectorConfig,
     NumberSelector,
     NumberSelectorConfig,
     NumberSelectorMode,
@@ -37,27 +42,52 @@ from homeassistant.util import dt as dt_util
 from .api import OpenDataClient, PrimAuthError, PrimClient, PrimError
 from .const import (
     CONF_ADAPTIVE_POLLING,
+    CONF_ALERT_LINES,
     CONF_COMMUNE,
+    CONF_DELAY_THRESHOLD,
+    CONF_DETOUR,
     CONF_LINES,
+    CONF_MARGIN,
     CONF_MAX_DEPARTURES,
     CONF_MESSAGE_INTERVAL,
     CONF_MONITORING_REFS,
+    CONF_ORIGIN,
     CONF_QUAY_COORDS,
     CONF_SCAN_INTERVAL,
     CONF_STOP_LINES,
     CONF_STOP_NAME,
+    CONF_WALK,
+    CONF_WALK_ENABLED,
+    CONF_WALK_MINUTES,
+    CONF_WALK_MODE,
+    CONF_WALK_SPEED,
+    CONF_WARN_BEFORE,
     DEFAULT_ADAPTIVE_POLLING,
+    DEFAULT_DELAY_THRESHOLD,
+    DEFAULT_DETOUR,
+    DEFAULT_MARGIN,
     DEFAULT_MAX_DEPARTURES,
     DEFAULT_MESSAGE_INTERVAL,
+    DEFAULT_ORIGIN,
     DEFAULT_SCAN_INTERVAL,
+    DEFAULT_WALK_SPEED,
+    DEFAULT_WARN_BEFORE,
     DOMAIN,
     MIN_MESSAGE_INTERVAL,
     MIN_SCAN_INTERVAL,
     SUBENTRY_STOP,
     VALIDATION_MONITORING_REF,
+    WALK_MODE_MANUAL,
+    WALK_MODES,
 )
 from .coordinator import IdfMobiliteRuntime, line_attributes
-from .parser import line_id_from_ref, monitoring_ref_from_stop_id, parse_stop_monitoring
+from .parser import (
+    line_id_from_ref,
+    monitoring_ref_from_stop_id,
+    parse_stop_monitoring,
+    stop_id_from_monitoring_ref,
+)
+from .walk import Coords, coords_from_row
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -250,6 +280,9 @@ class IdfMobiliteOptionsFlow(OptionsFlow):
                     CONF_ADAPTIVE_POLLING: bool(
                         user_input.get(CONF_ADAPTIVE_POLLING, DEFAULT_ADAPTIVE_POLLING)
                     ),
+                    CONF_DELAY_THRESHOLD: int(
+                        user_input.get(CONF_DELAY_THRESHOLD, DEFAULT_DELAY_THRESHOLD)
+                    ),
                 }
             )
         options = self.config_entry.options
@@ -287,34 +320,152 @@ class IdfMobiliteOptionsFlow(OptionsFlow):
                         CONF_ADAPTIVE_POLLING, DEFAULT_ADAPTIVE_POLLING
                     ),
                 ): BooleanSelector(),
+                probatio.Required(
+                    CONF_DELAY_THRESHOLD,
+                    default=options.get(CONF_DELAY_THRESHOLD, DEFAULT_DELAY_THRESHOLD),
+                ): _number(1, 30, 1, "min"),
             }
         )
         return self.async_show_form(step_id="init", data_schema=schema)
 
 
-def _coordinate(value: Any, bound: float) -> float | None:
-    """Return a coordinate within its bound, None when unusable."""
-    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
-        return None
+# A stop area entered by id with no departure of its own (metro, tram, bus
+# operators answer per quay) is replaced by its quays, at most this many.
+_MAX_ZONE_QUAYS = 8
+
+
+def _stored(coords: Coords) -> dict[str, float]:
+    """Return coordinates as a subentry stores them."""
+    return {"latitude": coords[0], "longitude": coords[1]}
+
+
+def _walk_defaults(data: Mapping[str, Any] | None) -> dict[str, Any]:
+    """Return the walk settings of a subentry, defaults for what is missing."""
+    walk = dict(data or {})
+    return {
+        CONF_WALK_ENABLED: bool(walk.get(CONF_WALK_ENABLED, True)),
+        CONF_ORIGIN: walk.get(CONF_ORIGIN) or DEFAULT_ORIGIN,
+        CONF_WALK_MODE: walk.get(CONF_WALK_MODE) or WALK_MODES[0],
+        CONF_WALK_MINUTES: walk.get(CONF_WALK_MINUTES),
+        CONF_WALK_SPEED: walk.get(CONF_WALK_SPEED, DEFAULT_WALK_SPEED),
+        CONF_DETOUR: walk.get(CONF_DETOUR, DEFAULT_DETOUR),
+        CONF_MARGIN: walk.get(CONF_MARGIN, DEFAULT_MARGIN),
+        CONF_WARN_BEFORE: walk.get(CONF_WARN_BEFORE, DEFAULT_WARN_BEFORE),
+        CONF_ALERT_LINES: list(walk.get(CONF_ALERT_LINES) or []),
+    }
+
+
+def _number(
+    low: float, high: float, step: float, unit: str | None = None
+) -> NumberSelector:
+    """Return a number box."""
+    config = NumberSelectorConfig(
+        min=low, max=high, step=step, mode=NumberSelectorMode.BOX
+    )
+    if unit is not None:
+        config["unit_of_measurement"] = unit
+    return NumberSelector(config)
+
+
+def _walk_section(
+    defaults: dict[str, Any], line_options: list[SelectOptionDict]
+) -> section:
+    """Return the collapsed walk section of the stop forms."""
+    schema: dict[Any, Any] = {
+        probatio.Required(
+            CONF_WALK_ENABLED, default=defaults[CONF_WALK_ENABLED]
+        ): BooleanSelector(),
+        probatio.Required(CONF_ORIGIN, default=defaults[CONF_ORIGIN]): EntitySelector(
+            EntitySelectorConfig(domain="zone")
+        ),
+        probatio.Required(
+            CONF_WALK_MODE, default=defaults[CONF_WALK_MODE]
+        ): SelectSelector(
+            SelectSelectorConfig(
+                options=list(WALK_MODES),
+                translation_key="walk_mode",
+                mode=SelectSelectorMode.DROPDOWN,
+            )
+        ),
+    }
+    minutes_key = (
+        probatio.Optional(
+            CONF_WALK_MINUTES,
+            description={"suggested_value": defaults[CONF_WALK_MINUTES]},
+        )
+        if defaults[CONF_WALK_MINUTES]
+        else probatio.Optional(CONF_WALK_MINUTES)
+    )
+    schema[minutes_key] = _number(1, 120, 1, "min")
+    schema[probatio.Required(CONF_WALK_SPEED, default=defaults[CONF_WALK_SPEED])] = (
+        _number(2, 8, 0.1, "km/h")
+    )
+    schema[probatio.Required(CONF_DETOUR, default=defaults[CONF_DETOUR])] = _number(
+        1, 2, 0.05
+    )
+    schema[probatio.Required(CONF_MARGIN, default=defaults[CONF_MARGIN])] = _number(
+        0, 30, 1, "min"
+    )
+    schema[probatio.Required(CONF_WARN_BEFORE, default=defaults[CONF_WARN_BEFORE])] = (
+        _number(0, 30, 1, "min")
+    )
+    if line_options:
+        known = {option["value"] for option in line_options}
+        schema[
+            probatio.Optional(
+                CONF_ALERT_LINES,
+                default=[line for line in defaults[CONF_ALERT_LINES] if line in known],
+            )
+        ] = SelectSelector(SelectSelectorConfig(options=line_options, multiple=True))
+    return section(probatio.Schema(schema), {"collapsed": True})
+
+
+def _walk_data(
+    hass: HomeAssistant, walk_input: Mapping[str, Any] | None
+) -> tuple[dict[str, Any], dict[str, str]]:
+    """Return the walk settings to store, and the form errors."""
+    walk = _walk_defaults(walk_input)
+    errors: dict[str, str] = {}
+    if walk[CONF_WALK_ENABLED]:
+        if (
+            walk[CONF_ORIGIN] != DEFAULT_ORIGIN
+            and hass.states.get(walk[CONF_ORIGIN]) is None
+        ):
+            errors["base"] = "origin_not_found"
+        elif walk[CONF_WALK_MODE] == WALK_MODE_MANUAL and not walk[CONF_WALK_MINUTES]:
+            errors["base"] = "walk_minutes_required"
+    data: dict[str, Any] = {
+        CONF_WALK_ENABLED: walk[CONF_WALK_ENABLED],
+        CONF_ORIGIN: str(walk[CONF_ORIGIN]),
+        CONF_WALK_MODE: str(walk[CONF_WALK_MODE]),
+        CONF_WALK_SPEED: float(walk[CONF_WALK_SPEED]),
+        CONF_DETOUR: float(walk[CONF_DETOUR]),
+        CONF_MARGIN: int(walk[CONF_MARGIN]),
+        CONF_WARN_BEFORE: int(walk[CONF_WARN_BEFORE]),
+        CONF_ALERT_LINES: [str(line) for line in walk[CONF_ALERT_LINES]],
+    }
+    if walk[CONF_WALK_MINUTES]:
+        data[CONF_WALK_MINUTES] = int(walk[CONF_WALK_MINUTES])
+    return data, errors
+
+
+async def _async_quay_coords(
+    hass: HomeAssistant, refs: list[str]
+) -> dict[str, dict[str, float]]:
+    """Look up the coordinates of quays in open data; none on failure."""
+    by_stop_id = {
+        stop_id: ref for ref in refs if (stop_id := stop_id_from_monitoring_ref(ref))
+    }
+    if not by_stop_id:
+        return {}
     try:
-        number = float(value)
-    except ValueError:
-        return None
-    return number if -bound <= number <= bound else None
-
-
-def _coordinates(record: dict[str, Any]) -> dict[str, float] | None:
-    """Return the position of a quay from an open data row.
-
-    pointgeo ({"lat", "lon"}) first, else stop_lat / stop_lon.
-    """
-    point = record.get("pointgeo")
-    point = point if isinstance(point, dict) else {}
-    latitude = _coordinate(point.get("lat", record.get("stop_lat")), 90)
-    longitude = _coordinate(point.get("lon", record.get("stop_lon")), 180)
-    if latitude is None or longitude is None:
-        return None
-    return {"latitude": latitude, "longitude": longitude}
+        found = await OpenDataClient(async_get_clientsession(hass)).stop_coordinates(
+            sorted(by_stop_id)
+        )
+    except PrimError as err:
+        _LOGGER.debug("Stop coordinates unavailable: %s", err)
+        return {}
+    return {by_stop_id[stop_id]: _stored(coords) for stop_id, coords in found.items()}
 
 
 def _group_stops(records: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
@@ -348,8 +499,8 @@ def _group_stops(records: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
                 _LOGGER.debug("Skipping unrecognised stop id %s", stop_id)
             else:
                 group["refs"][stop_id] = ref
-                if (coords := _coordinates(record)) is not None:
-                    group["coords"].setdefault(ref, coords)
+                if (coords := coords_from_row(record)) is not None:
+                    group["coords"].setdefault(ref, _stored(coords))
         line_id = line_id_from_ref(record.get("id"))
         if line_id:
             group["lines"][line_id] = (
@@ -358,6 +509,17 @@ def _group_stops(records: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
         if record.get("mode"):
             group["modes"].add(_MODE_LABELS.get(record["mode"], record["mode"]))
     return {key: group for key, group in groups.items() if group["refs"]}
+
+
+@dataclass(slots=True)
+class _ZoneQuay:
+    """A quay of a stop area entered by id."""
+
+    label: str
+    ref: str
+    name: str
+    coords: Coords | None
+    departures: list[dict[str, Any]] = field(default_factory=list)
 
 
 class StopSubentryFlow(ConfigSubentryFlow):
@@ -381,13 +543,7 @@ class StopSubentryFlow(ConfigSubentryFlow):
                 except ValueError:
                     errors[CONF_QUERY] = "invalid_stop_id"
                 else:
-                    self._selected = {
-                        "name": query,
-                        "commune": "",
-                        "refs": {ref: ref},
-                        "lines": await self._async_discover_lines(ref),
-                        "modes": set(),
-                    }
+                    self._selected = await self._async_select_by_id(query, ref)
                     return await self.async_step_configure()
             else:
                 client = OpenDataClient(async_get_clientsession(self.hass))
@@ -409,31 +565,92 @@ class StopSubentryFlow(ConfigSubentryFlow):
             errors=errors,
         )
 
-    async def _async_discover_lines(self, ref: str) -> dict[str, str]:
-        """Return the lines seen at a stop entered by id, with their labels.
-
-        No open data row describes such a stop: one stop-monitoring call
-        gives the line filter something to offer and the messages lines to
-        follow. A failure only leaves the list empty; the coordinator then
-        follows the lines it sees in the departures.
-        """
-        entry = self._get_entry()
-        client = PrimClient(
-            async_get_clientsession(self.hass), entry.data[CONF_API_KEY]
+    def _client(self) -> PrimClient:
+        """Return a PRIM client with the entry's key."""
+        return PrimClient(
+            async_get_clientsession(self.hass), self._get_entry().data[CONF_API_KEY]
         )
+
+    async def _async_probe(
+        self, client: PrimClient, ref: str
+    ) -> list[dict[str, Any]] | None:
+        """Return the departures at a reference now, None when PRIM fails."""
         try:
             payload = await client.stop_monitoring(ref)
         except PrimError as err:
-            _LOGGER.debug("Cannot list the lines of %s: %s", ref, err)
-            return {}
-        line_ids = sorted(
-            {
-                dep["line_id"]
-                for dep in parse_stop_monitoring(payload, dt_util.utcnow())
-                if dep["line_id"]
-            }
+            _LOGGER.debug("Cannot list the departures of %s: %s", ref, err)
+            return None
+        return parse_stop_monitoring(payload, dt_util.utcnow())
+
+    async def _async_select_by_id(self, query: str, ref: str) -> dict[str, Any]:
+        """Describe a stop entered by id: its lines, quays and coordinates.
+
+        No open data row describes such a stop: one stop-monitoring call
+        gives the line filter something to offer and the messages lines to
+        follow. A stop area that answers nothing (metro, tram and bus
+        operators answer per quay) is replaced by its quays when one of them
+        has departures; at night nothing is replaced. A failure only leaves
+        the lists empty; the coordinator then follows the lines it sees.
+        """
+        client = self._client()
+        departures = await self._async_probe(client, ref) or []
+        refs: dict[str, str] = {ref: ref}
+        coords: dict[str, dict[str, float]] = {}
+        name = query
+        zone = ref.split(":")[3] if ref.startswith("STIF:StopArea:SP:") else None
+        if not departures and zone is not None:
+            quays = await self._async_zone_quays(client, zone)
+            if quays:
+                refs = {quay.label: quay.ref for quay in quays}
+                coords = {q.ref: _stored(q.coords) for q in quays if q.coords}
+                departures = [dep for quay in quays for dep in quay.departures]
+                name = quays[0].name or query
+        if not coords:
+            coords = await _async_quay_coords(self.hass, list(refs.values()))
+        line_ids = sorted({dep["line_id"] for dep in departures if dep["line_id"]})
+        return {
+            "name": name,
+            "commune": "",
+            "refs": refs,
+            "lines": await _line_labels(self.hass, self._get_entry(), line_ids),
+            "modes": set(),
+            "coords": coords,
+        }
+
+    async def _async_zone_quays(self, client: PrimClient, zone: str) -> list[_ZoneQuay]:
+        """Return the quays of a stop area that have departures now.
+
+        Empty when open data fails or no quay answers.
+        """
+        try:
+            rows = await OpenDataClient(
+                async_get_clientsession(self.hass)
+            ).quays_of_zone(zone)
+        except PrimError as err:
+            _LOGGER.debug("Quays of stop area %s unavailable: %s", zone, err)
+            return []
+        quays: dict[str, _ZoneQuay] = {}
+        for row in rows:
+            quay_id = str(row.get("arrid") or "")
+            if not (quay_id.isascii() and quay_id.isdigit()):
+                continue
+            name = str(row.get("arrname") or "")
+            label = f"{quay_id} — {name or quay_id}"
+            if row.get("arrtype"):
+                label += f" ({row['arrtype']})"
+            quays.setdefault(
+                quay_id,
+                _ZoneQuay(
+                    label, f"STIF:StopPoint:Q:{quay_id}:", name, coords_from_row(row)
+                ),
+            )
+        wanted = list(quays.values())[:_MAX_ZONE_QUAYS]
+        answers = await asyncio.gather(
+            *(self._async_probe(client, quay.ref) for quay in wanted)
         )
-        return await _line_labels(self.hass, entry, line_ids)
+        for quay, departures in zip(wanted, answers, strict=True):
+            quay.departures = departures or []
+        return [quay for quay in wanted if quay.departures]
 
     async def async_step_select(
         self, user_input: dict[str, Any] | None = None
@@ -486,7 +703,11 @@ class StopSubentryFlow(ConfigSubentryFlow):
             )
         ]
 
+        errors: dict[str, str] = {}
+        walk: dict[str, Any] = {}
         if user_input is not None:
+            walk, errors = _walk_data(self.hass, user_input.get(CONF_WALK))
+        if user_input is not None and not errors:
             quays = [
                 quay
                 for quay in user_input.get(CONF_MONITORING_REFS) or []
@@ -511,12 +732,13 @@ class StopSubentryFlow(ConfigSubentryFlow):
                     CONF_STOP_LINES: sorted(selected["lines"]),
                     CONF_LINES: user_input.get(CONF_LINES, []),
                     CONF_MAX_DEPARTURES: int(user_input[CONF_MAX_DEPARTURES]),
-                    # Kept for the walking time to come; never published.
+                    # For the walking time; never published.
                     CONF_QUAY_COORDS: {
                         ref: coords
                         for ref, coords in selected.get("coords", {}).items()
                         if ref in refs
                     },
+                    CONF_WALK: walk,
                 },
             )
 
@@ -540,9 +762,13 @@ class StopSubentryFlow(ConfigSubentryFlow):
         ] = NumberSelector(
             NumberSelectorConfig(min=1, max=30, step=1, mode=NumberSelectorMode.BOX)
         )
+        schema[probatio.Required(CONF_WALK, default={})] = _walk_section(
+            _walk_defaults(walk or (user_input or {}).get(CONF_WALK)), line_options
+        )
         return self.async_show_form(
             step_id="configure",
             data_schema=probatio.Schema(schema),
+            errors=errors,
             description_placeholders={
                 "stop": f"{selected['name']} ({selected['commune']})"
                 if selected["commune"]
@@ -556,17 +782,28 @@ class StopSubentryFlow(ConfigSubentryFlow):
         """Edit the line filter, name and number of departures of a stop."""
         subentry = self._get_reconfigure_subentry()
         data = subentry.data
+        errors: dict[str, str] = {}
         if user_input is not None:
-            return self.async_update_and_abort(
-                self._get_entry(),
-                subentry,
-                title=user_input[CONF_NAME].strip() or subentry.title,
-                data={
-                    **data,
-                    CONF_LINES: user_input.get(CONF_LINES, []),
-                    CONF_MAX_DEPARTURES: int(user_input[CONF_MAX_DEPARTURES]),
-                },
-            )
+            walk, errors = _walk_data(self.hass, user_input.get(CONF_WALK))
+            if not errors:
+                coords = dict(data.get(CONF_QUAY_COORDS) or {})
+                refs = list(data.get(CONF_MONITORING_REFS, []))
+                if missing := [ref for ref in refs if ref not in coords]:
+                    # Stops added before the coordinates were kept, or by id:
+                    # saved now, with the reload the reconfiguration does.
+                    coords.update(await _async_quay_coords(self.hass, missing))
+                return self.async_update_and_abort(
+                    self._get_entry(),
+                    subentry,
+                    title=user_input[CONF_NAME].strip() or subentry.title,
+                    data={
+                        **data,
+                        CONF_LINES: user_input.get(CONF_LINES, []),
+                        CONF_MAX_DEPARTURES: int(user_input[CONF_MAX_DEPARTURES]),
+                        CONF_QUAY_COORDS: coords,
+                        CONF_WALK: walk,
+                    },
+                )
 
         line_ids = sorted({*data.get(CONF_STOP_LINES, []), *data.get(CONF_LINES, [])})
         labels = await _line_labels(self.hass, self._get_entry(), line_ids)
@@ -591,6 +828,10 @@ class StopSubentryFlow(ConfigSubentryFlow):
         ] = NumberSelector(
             NumberSelectorConfig(min=1, max=30, step=1, mode=NumberSelectorMode.BOX)
         )
+        schema[probatio.Required(CONF_WALK, default={})] = _walk_section(
+            _walk_defaults((user_input or {}).get(CONF_WALK) or data.get(CONF_WALK)),
+            line_options,
+        )
         return self.async_show_form(
-            step_id="reconfigure", data_schema=probatio.Schema(schema)
+            step_id="reconfigure", data_schema=probatio.Schema(schema), errors=errors
         )
