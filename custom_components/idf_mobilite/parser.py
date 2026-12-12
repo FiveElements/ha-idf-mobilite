@@ -8,11 +8,14 @@ never allowed to fail the whole board.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 import hashlib
 import html
+import json
 import re
-from typing import Any
+from typing import Any, Final
 from zoneinfo import ZoneInfo
 
 PARIS = ZoneInfo("Europe/Paris")
@@ -41,7 +44,22 @@ _SIRI_STOP_KEYS = frozenset(
     }
 )
 _NAVITIA_LINE_TYPES = frozenset({"line", "route"})
+# A train reported "onTime" this many minutes late is delayed.
+_DELAYED_FROM_MINUTES: Final = 2
+# Passages that take no passenger: not a departure anyone can catch.
+_NO_BOARDING: Final = frozenset({"noBoarding", "passthru"})
 _BR_RE = re.compile(r"<br\s*/?>", re.IGNORECASE)
+# PRIM writes a pictogram after a station name as a pseudo tag ("Gare Démo
+# <RER>"); stripped as a tag, it left an orphan full stop. Case-sensitive:
+# <b> and <p> stay markup.
+_PICTOGRAM_RE = re.compile(r"<(RER|METRO|TRAIN|TRAM|BUS)>")
+_PICTOGRAMS: Final = {
+    "RER": "(RER)",
+    "METRO": "(Métro)",
+    "TRAIN": "(Train)",
+    "TRAM": "(Tram)",
+    "BUS": "(Bus)",
+}
 _SPACES_RE = re.compile(r"[ \t\xa0]+")
 
 # Navitia effects that count as a disruption.
@@ -215,7 +233,9 @@ def clean_text(value: Any) -> str:
     """
     if not isinstance(value, str) or not value:
         return ""
-    text = _TAG_RE.sub("", _BR_RE.sub("\n", html.unescape(value)))
+    text = html.unescape(value)
+    text = _PICTOGRAM_RE.sub(lambda match: _PICTOGRAMS[match.group(1)], text)
+    text = _TAG_RE.sub("", _BR_RE.sub("\n", text))
     lines = [_SPACES_RE.sub(" ", line).strip() for line in text.splitlines()]
     return "\n".join(line for line in lines if line)
 
@@ -259,18 +279,25 @@ def _parse_visit(
         delay = round((expected_dep - aimed_dep).total_seconds() / 60)
     elif expected_arr and aimed_arr:
         delay = round((expected_arr - aimed_arr).total_seconds() / 60)
-    status = (
-        _text(call.get("DepartureStatus"))
-        or _text(call.get("ArrivalStatus"))
-        or _default_status(expected is not None, delay)
-    )
+    siri_status = _text(call.get("DepartureStatus")) or _text(call.get("ArrivalStatus"))
+    status = siri_status or _default_status(expected is not None, delay)
+    # The SNCF says "onTime" for a train three minutes late: the times win.
+    if status == "onTime" and delay is not None and delay >= _DELAYED_FROM_MINUTES:
+        status = "delayed"
     raw_line_ref = _text(journey.get("LineRef"))
+    destination = (
+        _text(call.get("DestinationDisplay"))
+        or _text(journey.get("DestinationName"))
+        or ""
+    )
+    features = _texts(journey.get("VehicleFeatureRef"))
+    quay_ref = _text(
+        _get(call.get("DepartureStopAssignment"), "ExpectedQuayRef")
+    ) or _text(_get(call.get("ArrivalStopAssignment"), "ExpectedQuayRef"))
     return {
         "line_id": line_id_from_ref(raw_line_ref),
         "line_ref": raw_line_ref,
-        "destination": _text(call.get("DestinationDisplay"))
-        or _text(journey.get("DestinationName"))
-        or "",
+        "destination": destination,
         "direction": _text(journey.get("DirectionName")) or "",
         "expected": _iso(when),
         "aimed": _iso(aimed),
@@ -284,6 +311,22 @@ def _parse_visit(
         "mission": _text(journey.get("JourneyNote")),
         "train_number": _text(_get(journey.get("TrainNumbers"), "TrainNumberRef")),
         "stop_ref": _text(visit.get("MonitoringRef")),
+        "journey_ref": _text(
+            _get(journey.get("FramedVehicleJourneyRef"), "DatedVehicleJourneyRef")
+        )
+        or None,
+        "direction_ref": _text(journey.get("DirectionRef")) or None,
+        # The bus gives a long name here and a short one on the display.
+        "destination_name": _text(journey.get("DestinationName")) or destination,
+        "quay_ref": quay_ref or None,
+        "boarding": _text(call.get("DepartureBoardingActivity")) not in _NO_BOARDING,
+        "vehicle_features": features,
+        "train_length": "short"
+        if "shortTrain" in features
+        else "long"
+        if "longTrain" in features
+        else None,
+        "siri_status": siri_status,
     }
 
 
@@ -301,25 +344,54 @@ def _default_status(realtime: bool, delay: int | None) -> str:
 def sort_and_dedupe_departures(
     departures: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
-    """Sort by time and drop duplicates (same line, destination and time).
+    """Sort by time and drop duplicates: same journey, else same line and time.
 
-    A stop area and one of its quays can both be monitored; the same
-    vehicle then appears twice. The raw line reference stands in for the
-    line id when there is none, so two unknown lines are not merged.
+    The key without a journey is line, destination and time. A stop area
+    and one of its quays can both be monitored; the same vehicle then
+    appears twice, sometimes with times a second apart from
+    two producers: the journey reference catches those. It is paired with
+    the hour of the time, so a loop bus passing twice is kept twice. The raw
+    line reference stands in for the line id when there is none, so two
+    unknown lines are not merged.
     """
     seen: set[tuple[Any, ...]] = set()
     result: list[dict[str, Any]] = []
     for departure in sorted(departures, key=lambda dep: dep["expected"] or ""):
-        key = (
-            departure["line_id"] or departure.get("line_ref"),
-            departure["destination"],
-            departure["expected"],
+        journey = departure.get("journey_ref")
+        key: tuple[Any, ...] = (
+            ("j", journey, (departure["expected"] or "")[:13])
+            if journey
+            else (
+                departure["line_id"] or departure.get("line_ref"),
+                departure["destination"],
+                departure["expected"],
+            )
         )
         if key in seen:
             continue
         seen.add(key)
         result.append(departure)
     return result
+
+
+def _message_extras(
+    category: str,
+    *,
+    cause: str | None = None,
+    scope: str = "line",
+    active_from: str | None = None,
+    updated_at: str | None = None,
+    sections: list[dict[str, str]] | None = None,
+) -> dict[str, Any]:
+    """Return the keys every message source publishes since v0.2.0."""
+    return {
+        "category": category,
+        "cause": cause,
+        "scope": scope,
+        "active_from": active_from,
+        "updated_at": updated_at,
+        "sections": sections or [],
+    }
 
 
 def _severity_from_channel(channel: str) -> str:
@@ -392,6 +464,13 @@ def parse_general_messages(
                     "valid_until": _iso(valid_until),
                     "effect": None,
                     "source": "siri",
+                    **_message_extras(
+                        "equipment"
+                        if is_equipment(*texts)
+                        else "disrupted"
+                        if severity == "perturbation"
+                        else "information"
+                    ),
                 }
             )
     return messages
@@ -503,21 +582,300 @@ def parse_navitia_line_reports(
         end = None if not ends or None in ends else max(e for e in ends if e)
         tags = [_text(_get(tag, "name")) for tag in _dicts(disruption.get("tags"))]
         equipment = is_equipment(_text(disruption.get("category")), *tags, title, text)
+        disruptive = effect in DISRUPTIVE_EFFECTS and not equipment
         messages.append(
             {
                 "id": _text(disruption.get("disruption_id"))
                 or _text(disruption.get("id"))
                 or _fallback_id("nav", text),
                 "channel": _text(severity.get("name")) or "Information",
-                "severity": "perturbation"
-                if effect in DISRUPTIVE_EFFECTS and not equipment
-                else "information",
+                "severity": "perturbation" if disruptive else "information",
                 "title": title if title != text else "",
                 "text": text,
                 "lines": [line_id],
                 "valid_until": _iso(end),
                 "effect": effect or None,
                 "source": "navitia",
+                **_message_extras(
+                    "equipment"
+                    if equipment
+                    else "interrupted"
+                    if disruptive and effect == "NO_SERVICE"
+                    else "disrupted"
+                    if disruptive
+                    else "information",
+                    updated_at=_iso(
+                        parse_navitia_datetime(disruption.get("updated_at"))
+                    ),
+                ),
             }
         )
     return messages
+
+
+# Gravest first. The cards know NO_SERVICE (interrupted) and severities; the
+# categories let automations tell a closed stop from a works notice.
+CATEGORY_ORDER: Final = (
+    "interrupted",
+    "partially_interrupted",
+    "stop_closed",
+    "disrupted",
+    "information",
+    "equipment",
+)
+_CATEGORY_RANK: Final = {category: rank for rank, category in enumerate(CATEGORY_ORDER)}
+_SCOPE_RANK: Final = {"network": 0, "line": 1, "stop": 2}
+_BULK_CAUSES: Final = {
+    "TRAVAUX": ("travaux", "Travaux"),
+    "PERTURBATION": ("perturbation", "Perturbation"),
+    "INFORMATION": ("information", "Information"),
+}
+_BULK_KINDS: Final = frozenset({"line", "network", "stop_point"})
+BULK_MODES: Final = {
+    "Metro": "metro",
+    "RapidTransit": "rail",
+    "LocalTrain": "rail",
+    "Tramway": "tram",
+    "Bus": "bus",
+    "Funicular": "funicular",
+    "CableWay": "cableway",
+}
+_QUAY_REF_RE = re.compile(r"^STIF:StopPoint:Q:(\d+):?$")
+_AREA_REF_RE = re.compile(r"^STIF:StopArea:SP:(\d+):?$")
+
+
+@dataclass(slots=True, frozen=True)
+class BulkDisruption:
+    """One disruption of the network-wide feed."""
+
+    id: str
+    cause: str | None
+    severity: str
+    title: str
+    text: str
+    periods: tuple[tuple[datetime | None, datetime | None], ...]
+    updated: datetime | None
+    # (line id, from, to) of each section the disruption cuts.
+    sections: tuple[tuple[str, str, str], ...]
+
+
+@dataclass(slots=True, frozen=True)
+class BulkRef:
+    """A disruption attached to a line by one of its impacted objects."""
+
+    disruption_id: str
+    kind: str
+    object_id: str
+
+
+@dataclass(slots=True)
+class BulkIndex:
+    """The network-wide feed, indexed by line."""
+
+    disruptions: dict[str, BulkDisruption]
+    by_line: dict[str, list[BulkRef]]
+    # Short name and mode of each line the feed names: a display fallback for
+    # lines the reference data does not know.
+    line_names: dict[str, tuple[str, str]]
+    last_updated: datetime | None
+
+
+def _bulk_disruption(item: dict[str, Any]) -> BulkDisruption | None:
+    """Read one disruption, None when it has no id or no text."""
+    identifier = _text(item.get("id"))
+    if not identifier:
+        return None
+    title = clean_text(_text(item.get("title")))
+    text = (
+        clean_text(_text(item.get("message")))
+        or clean_text(_text(item.get("shortMessage")))
+        or title
+    )
+    if not text:
+        return None
+    periods = tuple(
+        (
+            parse_navitia_datetime(period.get("begin")),
+            parse_navitia_datetime(period.get("end")),
+        )
+        for period in _dicts(item.get("applicationPeriods"))
+    )
+    sections: list[tuple[str, str, str]] = []
+    for section in _dicts(item.get("impactedSections")):
+        line_id = line_id_from_ref(_text(section.get("lineId")))
+        if line_id:
+            sections.append(
+                (
+                    line_id,
+                    _text(_get(section.get("from"), "name")) or "",
+                    _text(_get(section.get("to"), "name")) or "",
+                )
+            )
+    cause = _BULK_CAUSES.get(_text(item.get("cause")) or "")
+    return BulkDisruption(
+        id=identifier,
+        cause=cause[0] if cause else None,
+        severity=_text(item.get("severity")) or "",
+        title=title if title != text else "",
+        text=text,
+        periods=periods,
+        updated=parse_navitia_datetime(item.get("lastUpdate")),
+        sections=tuple(sections),
+    )
+
+
+def parse_disruptions_bulk(payload: Any) -> BulkIndex:
+    """Index the network-wide disruption feed by line."""
+    disruptions: dict[str, BulkDisruption] = {}
+    for item in _dicts(_get(payload, "disruptions")):
+        disruption = _bulk_disruption(item)
+        if disruption is not None:
+            disruptions[disruption.id] = disruption
+    by_line: dict[str, list[BulkRef]] = {}
+    line_names: dict[str, tuple[str, str]] = {}
+    for line in _dicts(_get(payload, "lines")):
+        line_id = line_id_from_ref(_text(line.get("id")))
+        if line_id is None:
+            continue
+        name = _text(line.get("shortName")) or _text(line.get("name"))
+        if name:
+            line_names[line_id] = (name, _text(line.get("mode")) or "")
+        refs = by_line.setdefault(line_id, [])
+        for obj in _dicts(line.get("impactedObjects")):
+            kind = _text(obj.get("type"))
+            if kind not in _BULK_KINDS:
+                continue
+            object_id = _text(obj.get("id")) or ""
+            refs.extend(
+                BulkRef(disruption_id, kind, object_id)
+                for disruption_id in _texts(obj.get("disruptionIds"))
+            )
+    return BulkIndex(
+        disruptions=disruptions,
+        by_line=by_line,
+        line_names=line_names,
+        last_updated=parse_datetime(_get(payload, "lastUpdatedDate")),
+    )
+
+
+def parse_disruptions_bulk_bytes(body: bytes) -> BulkIndex:
+    """Decode and index the feed; an undecodable body gives an empty index."""
+    try:
+        payload = json.loads(body)
+    except ValueError, RecursionError:
+        payload = None
+    return parse_disruptions_bulk(payload)
+
+
+def bulk_stop_ids(monitoring_refs: Iterable[str]) -> frozenset[str]:
+    """Return the feed's ids of the quays and stop areas monitored."""
+    ids: set[str] = set()
+    for ref in monitoring_refs:
+        if match := _QUAY_REF_RE.match(ref):
+            ids.add(f"stop_point:IDFM:{match.group(1)}")
+        elif match := _AREA_REF_RE.match(ref):
+            ids.add(f"stop_point:IDFM:monomodalStopPlace:{match.group(1)}")
+    return frozenset(ids)
+
+
+def classify_bulk(
+    disruption: BulkDisruption, scope: str, line_id: str
+) -> tuple[str, str | None, str]:
+    """Return (severity, effect, category) of a disruption for one line."""
+    if is_equipment(disruption.title, disruption.text):
+        # A lift out of order never stops a line.
+        return "information", "ACCESSIBILITY_ISSUE", "equipment"
+    if disruption.severity == "BLOQUANTE":
+        if scope == "stop":
+            return "perturbation", "STOP_MOVED", "stop_closed"
+        if any(section[0] == line_id for section in disruption.sections):
+            return "perturbation", "REDUCED_SERVICE", "partially_interrupted"
+        return "perturbation", "NO_SERVICE", "interrupted"
+    if disruption.severity == "PERTURBEE":
+        return "perturbation", None, "disrupted"
+    return "information", None, "information"
+
+
+def _current_period(
+    disruption: BulkDisruption, now: datetime
+) -> tuple[bool, datetime | None, datetime | None]:
+    """Return whether a disruption applies now, and its current period.
+
+    No period at all means until further notice; a night closure outside
+    its nights must not light a disruption sensor all day.
+    """
+    if not disruption.periods:
+        return True, None, None
+    for begin, end in disruption.periods:
+        if (begin is None or begin <= now) and (end is None or now <= end):
+            return True, begin, end
+    return False, None, None
+
+
+def bulk_messages(
+    index: BulkIndex,
+    line_ids: Iterable[str],
+    stop_ids: frozenset[str],
+    now: datetime,
+) -> list[dict[str, Any]]:
+    """Return the current messages of some lines, seen from some stops.
+
+    A stop point object concerns that stop only: a bus stop moved at the
+    other end of the line is not this stop's business.
+    """
+    found: dict[str, dict[str, Any]] = {}
+    for line_id in sorted(set(line_ids)):
+        scopes: dict[str, str] = {}
+        for ref in index.by_line.get(line_id, []):
+            if ref.kind == "stop_point":
+                if ref.object_id not in stop_ids:
+                    continue
+                scope = "stop"
+            else:
+                scope = ref.kind
+            current = scopes.get(ref.disruption_id)
+            if current is None or _SCOPE_RANK[scope] < _SCOPE_RANK[current]:
+                scopes[ref.disruption_id] = scope
+        for disruption_id, scope in scopes.items():
+            disruption = index.disruptions.get(disruption_id)
+            if disruption is None:
+                continue
+            active, begin, end = _current_period(disruption, now)
+            if not active:
+                continue
+            severity, effect, category = classify_bulk(disruption, scope, line_id)
+            sections = [
+                {"line_id": section[0], "from": section[1], "to": section[2]}
+                for section in disruption.sections
+                if section[0] == line_id
+            ]
+            message = found.get(disruption_id)
+            if message is None:
+                cause = _BULK_CAUSES.get((disruption.cause or "").upper())
+                found[disruption_id] = {
+                    "id": disruption_id,
+                    "channel": cause[1] if cause else "Information",
+                    "severity": severity,
+                    "title": disruption.title,
+                    "text": disruption.text,
+                    "lines": [line_id],
+                    "valid_until": _iso(end),
+                    "effect": effect,
+                    "source": "bulk",
+                    **_message_extras(
+                        category,
+                        cause=disruption.cause,
+                        scope=scope,
+                        active_from=_iso(begin),
+                        updated_at=_iso(disruption.updated),
+                        sections=sections,
+                    ),
+                }
+                continue
+            message["lines"].append(line_id)
+            message["sections"].extend(sections)
+            if _SCOPE_RANK[scope] < _SCOPE_RANK[message["scope"]]:
+                message["scope"] = scope
+            if _CATEGORY_RANK[category] < _CATEGORY_RANK[message["category"]]:
+                message.update(severity=severity, effect=effect, category=category)
+    return list(found.values())

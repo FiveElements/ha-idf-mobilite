@@ -20,6 +20,7 @@ from homeassistant.const import CONF_API_KEY
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.selector import (
+    BooleanSelector,
     NumberSelector,
     NumberSelectorConfig,
     NumberSelectorMode,
@@ -35,14 +36,17 @@ from homeassistant.util import dt as dt_util
 
 from .api import OpenDataClient, PrimAuthError, PrimClient, PrimError
 from .const import (
+    CONF_ADAPTIVE_POLLING,
     CONF_COMMUNE,
     CONF_LINES,
     CONF_MAX_DEPARTURES,
     CONF_MESSAGE_INTERVAL,
     CONF_MONITORING_REFS,
+    CONF_QUAY_COORDS,
     CONF_SCAN_INTERVAL,
     CONF_STOP_LINES,
     CONF_STOP_NAME,
+    DEFAULT_ADAPTIVE_POLLING,
     DEFAULT_MAX_DEPARTURES,
     DEFAULT_MESSAGE_INTERVAL,
     DEFAULT_SCAN_INTERVAL,
@@ -52,7 +56,7 @@ from .const import (
     SUBENTRY_STOP,
     VALIDATION_MONITORING_REF,
 )
-from .coordinator import IdfMobiliteCoordinator, line_attributes
+from .coordinator import IdfMobiliteRuntime, line_attributes
 from .parser import line_id_from_ref, monitoring_ref_from_stop_id, parse_stop_monitoring
 
 _LOGGER = logging.getLogger(__name__)
@@ -104,8 +108,9 @@ async def _line_labels(
     data reference; a failure there only costs the labels.
     """
     labels: dict[str, str] = {}
-    coordinator = getattr(entry, "runtime_data", None)
-    if isinstance(coordinator, IdfMobiliteCoordinator):
+    runtime = getattr(entry, "runtime_data", None)
+    if isinstance(runtime, IdfMobiliteRuntime):
+        coordinator = runtime.departures
         labels = {
             line_id: coordinator.line_label(line_id)
             for line_id in line_ids
@@ -239,7 +244,13 @@ class IdfMobiliteOptionsFlow(OptionsFlow):
         """Ask for the polling intervals."""
         if user_input is not None:
             return self.async_create_entry(
-                data={key: int(value) for key, value in user_input.items()}
+                data={
+                    CONF_SCAN_INTERVAL: int(user_input[CONF_SCAN_INTERVAL]),
+                    CONF_MESSAGE_INTERVAL: int(user_input[CONF_MESSAGE_INTERVAL]),
+                    CONF_ADAPTIVE_POLLING: bool(
+                        user_input.get(CONF_ADAPTIVE_POLLING, DEFAULT_ADAPTIVE_POLLING)
+                    ),
+                }
             )
         options = self.config_entry.options
         schema = probatio.Schema(
@@ -270,9 +281,40 @@ class IdfMobiliteOptionsFlow(OptionsFlow):
                         mode=NumberSelectorMode.BOX,
                     )
                 ),
+                probatio.Required(
+                    CONF_ADAPTIVE_POLLING,
+                    default=options.get(
+                        CONF_ADAPTIVE_POLLING, DEFAULT_ADAPTIVE_POLLING
+                    ),
+                ): BooleanSelector(),
             }
         )
         return self.async_show_form(step_id="init", data_schema=schema)
+
+
+def _coordinate(value: Any, bound: float) -> float | None:
+    """Return a coordinate within its bound, None when unusable."""
+    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+        return None
+    try:
+        number = float(value)
+    except ValueError:
+        return None
+    return number if -bound <= number <= bound else None
+
+
+def _coordinates(record: dict[str, Any]) -> dict[str, float] | None:
+    """Return the position of a quay from an open data row.
+
+    pointgeo ({"lat", "lon"}) first, else stop_lat / stop_lon.
+    """
+    point = record.get("pointgeo")
+    point = point if isinstance(point, dict) else {}
+    latitude = _coordinate(point.get("lat", record.get("stop_lat")), 90)
+    longitude = _coordinate(point.get("lon", record.get("stop_lon")), 180)
+    if latitude is None or longitude is None:
+        return None
+    return {"latitude": latitude, "longitude": longitude}
 
 
 def _group_stops(records: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
@@ -295,14 +337,19 @@ def _group_stops(records: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
                 "refs": {},
                 "lines": {},
                 "modes": set(),
+                "coords": {},
             },
         )
         stop_id = record.get("stop_id")
         if isinstance(stop_id, str):
             try:
-                group["refs"][stop_id] = monitoring_ref_from_stop_id(stop_id)
+                ref = monitoring_ref_from_stop_id(stop_id)
             except ValueError:
                 _LOGGER.debug("Skipping unrecognised stop id %s", stop_id)
+            else:
+                group["refs"][stop_id] = ref
+                if (coords := _coordinates(record)) is not None:
+                    group["coords"].setdefault(ref, coords)
         line_id = line_id_from_ref(record.get("id"))
         if line_id:
             group["lines"][line_id] = (
@@ -464,6 +511,12 @@ class StopSubentryFlow(ConfigSubentryFlow):
                     CONF_STOP_LINES: sorted(selected["lines"]),
                     CONF_LINES: user_input.get(CONF_LINES, []),
                     CONF_MAX_DEPARTURES: int(user_input[CONF_MAX_DEPARTURES]),
+                    # Kept for the walking time to come; never published.
+                    CONF_QUAY_COORDS: {
+                        ref: coords
+                        for ref, coords in selected.get("coords", {}).items()
+                        if ref in refs
+                    },
                 },
             )
 

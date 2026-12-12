@@ -44,9 +44,25 @@ sous-entrée, et se supprime de la même façon : son appareil part avec lui.
 
 | Option | Défaut | Plage | Effet |
 | --- | --- | --- | --- |
-| Départs | 60 s | 30–900 s | Un appel `stop-monitoring` **par quai** et par relevé. |
-| Messages trafic | 300 s | 120–3600 s | Un appel `general-message` **par ligne suivie**. |
+| Départs | 60 s | 30–900 s | Un appel `stop-monitoring` **par quai** et par relevé, quand le prochain départ est proche. |
+| Messages trafic | 300 s | 120–3600 s | Un seul téléchargement de l'info trafic **de tout le réseau**, partagé par tous les arrêts. |
+| Interrogation adaptative | activée | | Relève moins souvent un quai dont le prochain départ est loin (5 min au-delà de 20 min, 15 min au-delà d'une heure ou sans départ). |
 
-Les quotas PRIM sont affichés sur votre espace du portail : multipliez le nombre
-de quais par le nombre de relevés quotidiens (1 440 à 60 s) pour vérifier qu'ils
-tiennent.
+Les quotas PRIM sont lus dans les réponses : les capteurs de l'appareil « API
+PRIM » montrent ce qu'il reste, et une réparation prévient quand le quota ne
+tiendra pas la journée. Sans interrogation adaptative, multipliez le nombre de
+quais par le nombre de relevés quotidiens (1 440 à 60 s) pour vérifier qu'il
+tient.
+
+## Piloter les relevés par automatisation
+
+Menu ⋮ de l'entrée → *Options système* → décocher **Activer l'interrogation**
+arrête tous les relevés automatiques (l'attribut `polling` passe à `false`).
+Une automatisation décide alors quand relever, par exemple seulement le matin
+en semaine (voir les [exemples](exemples.md#releves-a-la-demande)) :
+
+- `homeassistant.update_entity` sur une entité d'arrêt relève tous les quais ;
+- sur « Messages trafic » ou « Perturbation », il relève l'info trafic.
+
+Le prochain départ et les minutes restantes continuent d'être recalculés chaque
+minute à partir du dernier relevé.

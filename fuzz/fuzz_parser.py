@@ -2,15 +2,18 @@
 
 PRIM answers vary from one operator to the next, and one malformed visit
 must never take the whole board down. Properties checked on arbitrary JSON:
-the three parsers never raise, and every departure and message they return
-has the documented shape (the Lovelace cards index these fields blindly).
-monitoring_ref_from_stop_id either raises ValueError or returns a SIRI
-reference ending with a colon. parser.py is loaded by path: no Home
-Assistant is needed.
+the parsers never raise, and every departure and message they return has
+the documented shape (the Lovelace cards index these fields blindly); the
+network-wide feed (disruptions_bulk) gives messages with the same keys as
+the other sources. The board helpers (board.py) never raise on what the
+parser returns. monitoring_ref_from_stop_id either raises ValueError or
+returns a SIRI reference ending with a colon. parser.py and board.py are
+loaded by path: no Home Assistant is needed.
 
 Random bytes rarely make a SIRI answer, so half the inputs are built from
-the real structure instead (visits, messages, Navitia line reports) with
-fuzzed leaves: dates, wrappers, lists where a value is expected.
+the real structure instead (visits, messages, Navitia line reports, the
+network feed) with fuzzed leaves: dates, wrappers, lists where a value is
+expected.
 
     python fuzz/fuzz_parser.py -max_total_time=60
 """
@@ -20,21 +23,26 @@ import importlib.util
 import json
 from pathlib import Path
 import sys
+from typing import Any
 
 import atheris
 
+_PACKAGE = Path(__file__).resolve().parent.parent / "custom_components" / "idf_mobilite"
+
+
+def _load(name: str, filename: str) -> Any:
+    """Load a module of the integration by path."""
+    spec = importlib.util.spec_from_file_location(name, _PACKAGE / filename)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
 with atheris.instrument_imports():
-    _PATH = (
-        Path(__file__).resolve().parent.parent
-        / "custom_components"
-        / "idf_mobilite"
-        / "parser.py"
-    )
-    _SPEC = importlib.util.spec_from_file_location("idf_parser", _PATH)
-    assert _SPEC is not None and _SPEC.loader is not None
-    parser = importlib.util.module_from_spec(_SPEC)
-    sys.modules["idf_parser"] = parser
-    _SPEC.loader.exec_module(parser)
+    parser = _load("idf_parser", "parser.py")
+    board = _load("idf_board", "board.py")
 
 NOW = datetime(2026, 12, 12, 10, 0, tzinfo=UTC)
 DEPARTURE_KEYS = {
@@ -52,6 +60,14 @@ DEPARTURE_KEYS = {
     "mission",
     "train_number",
     "stop_ref",
+    "journey_ref",
+    "direction_ref",
+    "destination_name",
+    "quay_ref",
+    "boarding",
+    "vehicle_features",
+    "train_length",
+    "siri_status",
 }
 MESSAGE_KEYS = {
     "id",
@@ -63,6 +79,20 @@ MESSAGE_KEYS = {
     "valid_until",
     "effect",
     "source",
+    "category",
+    "cause",
+    "scope",
+    "active_from",
+    "updated_at",
+    "sections",
+}
+CATEGORIES = {
+    "interrupted",
+    "partially_interrupted",
+    "stop_closed",
+    "disrupted",
+    "information",
+    "equipment",
 }
 
 
@@ -76,6 +106,8 @@ _DATES = (
     "2026-12-12T11:05:00",
     "2026-12-12T10:05:00+01:00",
     "20261212T100500",
+    "20261212T090000",
+    "20261212T120000",
     "",
     "9999-12-31T23:59:59-23:59",
 )
@@ -84,6 +116,12 @@ _REFS = (
     "line:IDFM:C01742",
     "C017420",
     "STIF:StopPoint:Q:900001:",
+    "stop_point:IDFM:900001",
+    "BLOQUANTE",
+    "PERTURBEE",
+    "TRAVAUX",
+    "shortTrain",
+    "noBoarding",
 )
 
 
@@ -112,8 +150,10 @@ def _record(fdp: atheris.FuzzedDataProvider, keys: tuple[str, ...]) -> dict:
     return {key: _leaf(fdp) for key in keys if fdp.ConsumeBool()}
 
 
-def _structured(fdp: atheris.FuzzedDataProvider) -> tuple[object, object, object]:
-    """Return a stop-monitoring, a general-message and a line_reports answer."""
+def _structured(
+    fdp: atheris.FuzzedDataProvider,
+) -> tuple[object, object, object, object]:
+    """Return stop-monitoring, general-message, line_reports and bulk answers."""
     call_keys = (
         "ExpectedDepartureTime",
         "ExpectedArrivalTime",
@@ -124,12 +164,25 @@ def _structured(fdp: atheris.FuzzedDataProvider) -> tuple[object, object, object
         "DeparturePlatformName",
         "ArrivalPlatformName",
         "VehicleAtStop",
+        "DepartureBoardingActivity",
+        "DepartureStopAssignment",
     )
     visits = [
         {
             "MonitoringRef": _leaf(fdp),
             "MonitoredVehicleJourney": {
-                **_record(fdp, ("LineRef", "DirectionName", "JourneyNote")),
+                **_record(
+                    fdp,
+                    (
+                        "LineRef",
+                        "DirectionName",
+                        "JourneyNote",
+                        "DirectionRef",
+                        "DestinationName",
+                        "VehicleFeatureRef",
+                    ),
+                ),
+                "FramedVehicleJourneyRef": _record(fdp, ("DatedVehicleJourneyRef",)),
                 "MonitoredCall": _record(fdp, call_keys),
             },
         }
@@ -159,10 +212,37 @@ def _structured(fdp: atheris.FuzzedDataProvider) -> tuple[object, object, object
         for _ in range(fdp.ConsumeIntInRange(0, 3))
     ]
     reports = [{"line": {"id": _leaf(fdp), "links": [_record(fdp, ("id", "type"))]}}]
+    feed = {
+        "disruptions": [
+            {
+                **_record(
+                    fdp,
+                    ("id", "cause", "severity", "title", "message", "shortMessage"),
+                ),
+                "applicationPeriods": [_record(fdp, ("begin", "end"))],
+                "impactedSections": [
+                    {"lineId": _leaf(fdp), "from": _record(fdp, ("name",))}
+                ],
+            }
+            for _ in range(fdp.ConsumeIntInRange(0, 3))
+        ],
+        "lines": [
+            {
+                **_record(fdp, ("id", "shortName", "mode")),
+                "impactedObjects": [
+                    _record(fdp, ("type", "id", "disruptionIds"))
+                    for _ in range(fdp.ConsumeIntInRange(0, 3))
+                ],
+            }
+            for _ in range(fdp.ConsumeIntInRange(0, 2))
+        ],
+        "lastUpdatedDate": _leaf(fdp),
+    }
     return (
         _wrap(visits, "StopMonitoringDelivery", "MonitoredStopVisit"),
         _wrap(infos, "GeneralMessageDelivery", "InfoMessage"),
         {"disruptions": disruptions, "line_reports": reports},
+        feed,
     )
 
 
@@ -178,8 +258,23 @@ def _check_departure(dep: dict) -> None:
     assert isinstance(dep["realtime"], bool)
     assert isinstance(dep["at_stop"], bool)
     assert dep["line_id"] is None or isinstance(dep["line_id"], str)
-    for key in ("line_ref", "platform", "mission", "train_number", "stop_ref"):
+    for key in (
+        "line_ref",
+        "platform",
+        "mission",
+        "train_number",
+        "stop_ref",
+        "journey_ref",
+        "direction_ref",
+        "quay_ref",
+        "siri_status",
+    ):
         assert dep[key] is None or isinstance(dep[key], str), key
+    assert isinstance(dep["destination_name"], str)
+    assert isinstance(dep["boarding"], bool)
+    assert isinstance(dep["vehicle_features"], list)
+    assert all(isinstance(item, str) for item in dep["vehicle_features"])
+    assert dep["train_length"] in (None, "short", "long")
 
 
 def _check_message(msg: dict) -> None:
@@ -192,6 +287,33 @@ def _check_message(msg: dict) -> None:
     assert isinstance(msg["lines"], list)
     assert all(isinstance(line, str) for line in msg["lines"])
     assert msg["valid_until"] is None or isinstance(msg["valid_until"], str)
+    assert msg["category"] in CATEGORIES, msg
+    assert msg["scope"] in ("line", "network", "stop")
+    assert isinstance(msg["sections"], list)
+    for key in ("cause", "active_from", "updated_at", "effect"):
+        assert msg[key] is None or isinstance(msg[key], str), key
+
+
+def _check_board(departures: list[dict]) -> None:
+    """Assert the board helpers accept what the parser returns."""
+    kept = board.upcoming(departures, NOW)
+    first = board.first_running(kept, NOW)
+    if first is not None:
+        assert board.is_running(first)
+        minutes = board.minutes_until(first, NOW)
+        assert minutes is None or minutes >= 0
+    assert board.next_status(first) in (None, *board.NEXT_STATUSES)
+
+
+def _check_feed(feed: object, now: datetime) -> None:
+    """Assert the network feed gives well-formed messages."""
+    index = parser.parse_disruptions_bulk(feed)
+    stops = parser.bulk_stop_ids(["STIF:StopPoint:Q:900001:"])
+    messages = parser.bulk_messages(index, ["C01742"], stops, now)
+    for msg in messages:
+        _check_message(msg)
+        assert msg["source"] == "bulk"
+    assert board.traffic_status(messages) in board.TRAFFIC_STATUSES
 
 
 def test_one_input(data: bytes) -> None:
@@ -201,7 +323,7 @@ def test_one_input(data: bytes) -> None:
     now = NOW + timedelta(minutes=fdp.ConsumeIntInRange(-600, 600))
     grace = timedelta(seconds=fdp.ConsumeIntInRange(0, 600))
     if fdp.ConsumeBool():
-        departures, general, navitia = _structured(fdp)
+        departures, general, navitia, feed = _structured(fdp)
     else:
         raw = fdp.ConsumeUnicodeNoSurrogates(4096)
         try:
@@ -211,11 +333,16 @@ def test_one_input(data: bytes) -> None:
         departures = _wrap(value, "StopMonitoringDelivery", "MonitoredStopVisit")
         general = _wrap(value, "GeneralMessageDelivery", "InfoMessage")
         navitia = {"disruptions": value, "line_reports": value}
+        feed = {"disruptions": value, "lines": value}
         for dep in parser.parse_stop_monitoring(value, now, grace=grace):
             _check_departure(dep)
+        parser.parse_disruptions_bulk_bytes(raw.encode())
 
-    for dep in parser.parse_stop_monitoring(departures, now, grace=grace):
+    parsed = parser.parse_stop_monitoring(departures, now, grace=grace)
+    for dep in parsed:
         _check_departure(dep)
+    _check_board(parsed)
+    _check_feed(feed, now)
     for line_id in (None, "C01742"):
         for msg in parser.parse_general_messages(general, now, line_id):
             _check_message(msg)

@@ -112,16 +112,23 @@
   "options": {
     "step": {
       "init": {
-        "title": "Fréquences d'interrogation",
+        "title": "Interrogation",
         "data": {
           "scan_interval": "Départs",
-          "message_interval": "Messages trafic"
+          "message_interval": "Messages trafic",
+          "adaptive_polling": "Interrogation adaptative"
         },
         "data_description": {
-          "scan_interval": "Secondes entre deux relevés des départs. Chaque quai coûte une requête PRIM par relevé.",
-          "message_interval": "Secondes entre deux relevés des messages trafic. Une requête par ligne suivie."
+          "scan_interval": "Secondes entre deux relevés d'un quai dont le prochain départ est proche. Chaque quai coûte une requête PRIM par relevé.",
+          "message_interval": "Secondes entre deux rafraîchissements de l'info trafic de tout le réseau (une seule requête PRIM, partagée par tous les arrêts, toutes les lignes et toutes les clés).",
+          "adaptive_polling": "Interroge moins souvent un quai dont le prochain départ est lointain (toutes les 5 min au-delà de 20 min, toutes les 15 min au-delà d'une heure ou sans départ)."
         }
       }
+    }
+  },
+  "device": {
+    "prim_api": {
+      "name": "API PRIM"
     }
   },
   "entity": {
@@ -134,11 +141,161 @@
       },
       "traffic_messages": {
         "name": "Messages trafic"
+      },
+      "next_delay": {
+        "name": "Retard du prochain départ"
+      },
+      "next_status": {
+        "name": "Statut du prochain départ",
+        "state": {
+          "on_time": "À l'heure",
+          "delayed": "En retard",
+          "early": "En avance",
+          "at_stop": "À quai",
+          "theoretical": "Horaire théorique"
+        },
+        "state_attributes": {
+          "cancelled_count": {
+            "name": "Départs supprimés"
+          }
+        }
+      },
+      "traffic_status": {
+        "name": "État du trafic",
+        "state": {
+          "ok": "Trafic normal",
+          "info": "Information",
+          "warn": "Trafic perturbé",
+          "stop": "Trafic interrompu"
+        },
+        "state_attributes": {
+          "lines": {
+            "name": "Lignes"
+          }
+        }
+      },
+      "last_update": {
+        "name": "Dernier relevé",
+        "state_attributes": {
+          "errors": {
+            "name": "Erreurs"
+          }
+        }
+      },
+      "quota_stop_monitoring": {
+        "name": "Quota restant : départs",
+        "unit_of_measurement": "requêtes",
+        "state_attributes": {
+          "limit_day": {
+            "name": "Limite par jour"
+          },
+          "used_today": {
+            "name": "Utilisées aujourd'hui"
+          },
+          "limit_second": {
+            "name": "Limite par seconde"
+          },
+          "remaining_second": {
+            "name": "Restantes cette seconde"
+          },
+          "planned_per_day": {
+            "name": "Prévues par jour"
+          },
+          "stretch": {
+            "name": "Facteur de ralentissement"
+          },
+          "blocked_until": {
+            "name": "Bloqué jusqu'à"
+          },
+          "last_reset": {
+            "name": "Dernière remise à zéro"
+          },
+          "observed_at": {
+            "name": "Relevé à"
+          }
+        }
+      },
+      "quota_navitia": {
+        "name": "Quota restant : Navitia",
+        "unit_of_measurement": "requêtes",
+        "state_attributes": {
+          "limit_day": {
+            "name": "Limite par jour"
+          },
+          "used_today": {
+            "name": "Utilisées aujourd'hui"
+          },
+          "limit_second": {
+            "name": "Limite par seconde"
+          },
+          "remaining_second": {
+            "name": "Restantes cette seconde"
+          },
+          "planned_per_day": {
+            "name": "Prévues par jour"
+          },
+          "stretch": {
+            "name": "Facteur de ralentissement"
+          },
+          "blocked_until": {
+            "name": "Bloqué jusqu'à"
+          },
+          "last_reset": {
+            "name": "Dernière remise à zéro"
+          },
+          "observed_at": {
+            "name": "Relevé à"
+          }
+        }
+      },
+      "quota_disruptions_bulk": {
+        "name": "Quota restant : info trafic réseau",
+        "unit_of_measurement": "requêtes",
+        "state_attributes": {
+          "limit_day": {
+            "name": "Limite par jour"
+          },
+          "used_today": {
+            "name": "Utilisées aujourd'hui"
+          },
+          "limit_second": {
+            "name": "Limite par seconde"
+          },
+          "remaining_second": {
+            "name": "Restantes cette seconde"
+          },
+          "planned_per_day": {
+            "name": "Prévues par jour"
+          },
+          "stretch": {
+            "name": "Facteur de ralentissement"
+          },
+          "blocked_until": {
+            "name": "Bloqué jusqu'à"
+          },
+          "last_reset": {
+            "name": "Dernière remise à zéro"
+          },
+          "observed_at": {
+            "name": "Relevé à"
+          }
+        }
       }
     },
     "binary_sensor": {
       "disruption": {
-        "name": "Perturbation"
+        "name": "Perturbation",
+        "state_attributes": {
+          "categories": {
+            "name": "Catégories"
+          },
+          "lines": {
+            "name": "Lignes"
+          },
+          "titles": {
+            "name": "Titres"
+          }
+        }
       }
     }
   },
@@ -148,6 +305,16 @@
     },
     "invalid_auth": {
       "message": "PRIM refuse la clé API."
+    }
+  },
+  "issues": {
+    "quota_low": {
+      "title": "Quota PRIM bientôt épuisé ({api})",
+      "description": "Il reste {remaining} requêtes sur {limit} par jour. L'interrogation est ralentie pour tenir jusqu'à {until}. Réduisez le nombre de quais ou de lignes, ou allongez les intervalles dans les options."
+    },
+    "quota_exhausted": {
+      "title": "Quota PRIM épuisé ({api})",
+      "description": "PRIM refuse les requêtes {api} jusqu'au renouvellement du quota journalier. L'intégration réessaie seule ; les autres données continuent de se mettre à jour."
     }
   }
 }

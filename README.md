@@ -17,8 +17,8 @@ d'Île-de-France Mobilités.
 [![License](https://img.shields.io/github/license/FiveElements/ha-idf-mobilite)](LICENSE)
 
 L'intégration remplace les capteurs `rest` écrits à la main : tout se configure
-depuis l'interface, un arrêt par sous-entrée, et un seul coordinateur interroge
-PRIM pour tous les arrêts.
+depuis l'interface, un arrêt par sous-entrée ; un coordinateur relève les départs
+de tous les arrêts et l'info trafic de tout le réseau tient en une seule requête.
 
 ## Fonctionnalités
 
@@ -28,27 +28,40 @@ PRIM pour tous les arrêts.
 
 | Entité | État | Attributs utiles |
 | --- | --- | --- |
-| `sensor.<arrêt>_prochain_depart` | horodatage du prochain départ non supprimé | `departures`, `messages`, `lines`, `last_update`, `errors` |
+| `sensor.<arrêt>_prochain_depart` | horodatage du prochain départ non supprimé | `departures`, `messages`, `lines`, `traffic_status`, `last_update`, `errors` |
 | `sensor.<arrêt>_minutes_avant_depart` | minutes entières avant ce départ | `line`, `destination`, `platform`, `delay` |
 | `sensor.<arrêt>_messages_trafic` | nombre de messages en cours | `messages` |
-| `binary_sensor.<arrêt>_perturbation` | `on` si une perturbation touche une ligne de l'arrêt | `lines`, `titles` |
+| `sensor.<arrêt>_retard_du_prochain_depart` | retard en minutes du prochain départ | |
+| `sensor.<arrêt>_statut_du_prochain_depart` | `on_time`, `delayed`, `early`, `at_stop`, `theoretical` | `cancelled_count` |
+| `sensor.<arrêt>_etat_du_trafic` | `ok`, `info`, `warn`, `stop` | `lines` |
+| `binary_sensor.<arrêt>_perturbation` | `on` si une perturbation touche une ligne de l'arrêt | `lines`, `titles`, `categories` |
+| `sensor.<arrêt>_dernier_releve` (diagnostic) | heure du plus ancien relevé affiché | `errors` |
 
 - **Départs fusionnés** sur plusieurs quais, triés, dédoublonnés, enrichis du nom
   officiel, du mode et des **couleurs de ligne** (référentiel IDFM, cache 24 h).
 - **Temps réel ou théorique** distingué (`realtime`), **retard** en minutes,
   **voie**, **code mission** des trains, départs **supprimés**.
-- **Messages trafic** SIRI `general-message`, avec repli automatique sur l'API
-  Navitia `line_reports` quand PRIM répond 404. Seules les perturbations de la
-  ligne sont gardées : celles qui ne visent qu'un arrêt (ascenseur d'une gare
-  desservie) sont écartées, et une panne d'équipement n'est jamais comptée
-  comme perturbation.
+- **Info trafic du réseau** en une requête (`disruptions_bulk`) partagée par tous
+  les arrêts, filtrée par ligne et par arrêt suivi, classée (interruption,
+  perturbation, travaux, équipement…). Repli sur Navitia `line_reports`, ligne
+  par ligne et à débit limité, seulement si ce flux manque depuis plus de 30 min.
+  Les perturbations qui ne visent qu'un autre arrêt sont écartées, et une panne
+  d'équipement n'est jamais comptée comme perturbation.
+- **Interrogation adaptative** : un quai dont le prochain départ est lointain est
+  relevé moins souvent ; minutes et prochain départ sont recalculés chaque
+  minute sans requête. L'interrogation automatique peut être coupée et pilotée
+  par automatisation (`homeassistant.update_entity`).
+- **Quotas PRIM** lus dans les en-têtes, capteurs de quota restant, débit limité
+  par API, et réparations « quota bientôt épuisé » / « quota épuisé ».
 - **Tolérant aux pannes** : un quai en erreur garde ses départs encore à venir
   jusqu'à 30 min après son dernier relevé réussi (l'attribut `errors` dit
   lequel), les messages restent jusqu'au relevé suivant réussi, et un quota
-  épuisé (429) suspend les relevés 2 min.
+  épuisé (429) ne suspend que l'API concernée.
 - **Clé refusée** par `stop-monitoring` → ré-authentification ; **changement de clé** sans perdre les
   arrêts ; **diagnostics** avec clé masquée.
 - Les attributs volumineux ne sont **pas enregistrés** par le recorder.
+- **Contrat d'attributs versionné** avec les cartes (`contract_version`, schéma
+  JSON publié dans la documentation).
 
 ## Cartes Lovelace
 

@@ -13,7 +13,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import SUBENTRY_STOP
 from .coordinator import IdfMobiliteConfigEntry
-from .entity import IdfMobiliteEntity
+from .entity import TrafficEntity
 
 # The coordinator does all the I/O.
 PARALLEL_UPDATES = 0
@@ -25,7 +25,7 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Create the disruption sensor of every stop."""
-    coordinator = entry.runtime_data
+    coordinator = entry.runtime_data.departures
     for subentry in entry.subentries.values():
         if subentry.subentry_type != SUBENTRY_STOP:
             continue
@@ -35,10 +35,12 @@ async def async_setup_entry(
         )
 
 
-class DisruptionBinarySensor(IdfMobiliteEntity, BinarySensorEntity):
+class DisruptionBinarySensor(TrafficEntity, BinarySensorEntity):
     """On when a disruption message concerns the stop."""
 
     _attr_device_class = BinarySensorDeviceClass.PROBLEM
+    # Message titles change with every disruption: nothing to chart.
+    _unrecorded_attributes = frozenset({"titles"})
 
     def _disruptions(self) -> list[dict[str, Any]]:
         """Return the disruption messages of the stop."""
@@ -54,9 +56,12 @@ class DisruptionBinarySensor(IdfMobiliteEntity, BinarySensorEntity):
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        """Return the disrupted lines and the message titles."""
+        """Return the disrupted lines, the message titles and categories."""
         disruptions = self._disruptions()
         return {
+            "categories": sorted(
+                {msg["category"] for msg in disruptions if msg.get("category")}
+            ),
             "lines": sorted(
                 {name for msg in disruptions for name in msg["line_names"]}
             ),

@@ -1,4 +1,4 @@
-"""Base entity: one service device per monitored stop."""
+"""Base entities: one service device per monitored stop, one for the API."""
 
 from __future__ import annotations
 
@@ -6,18 +6,33 @@ from homeassistant.config_entries import ConfigSubentry
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import ATTRIBUTION, CONF_COMMUNE, DOMAIN, MANUFACTURER
-from .coordinator import IdfMobiliteCoordinator, StopData
+from .const import ATTRIBUTION, CONF_COMMUNE, DOMAIN, MANUFACTURER, PRIM_PORTAL_URL
+from .coordinator import DeparturesCoordinator, StopData
 
 
-class IdfMobiliteEntity(CoordinatorEntity[IdfMobiliteCoordinator]):
+def api_device_info(entry_id: str) -> DeviceInfo:
+    """Return the device of an entry's API key (the quota sensors).
+
+    It has no next_departure entity, so the cards never offer it as a stop.
+    """
+    return DeviceInfo(
+        identifiers={(DOMAIN, entry_id)},
+        translation_key="prim_api",
+        manufacturer=MANUFACTURER,
+        model="PRIM",
+        entry_type=DeviceEntryType.SERVICE,
+        configuration_url=PRIM_PORTAL_URL,
+    )
+
+
+class IdfMobiliteEntity(CoordinatorEntity[DeparturesCoordinator]):
     """An entity of one stop (subentry)."""
 
     _attr_has_entity_name = True
     _attr_attribution = ATTRIBUTION
 
     def __init__(
-        self, coordinator: IdfMobiliteCoordinator, subentry: ConfigSubentry, key: str
+        self, coordinator: DeparturesCoordinator, subentry: ConfigSubentry, key: str
     ) -> None:
         """Attach the entity to the device of its stop."""
         super().__init__(coordinator)
@@ -31,7 +46,7 @@ class IdfMobiliteEntity(CoordinatorEntity[IdfMobiliteCoordinator]):
             manufacturer=MANUFACTURER,
             model=commune or None,
             entry_type=DeviceEntryType.SERVICE,
-            configuration_url="https://prim.iledefrance-mobilites.fr",
+            configuration_url=PRIM_PORTAL_URL,
         )
 
     @property
@@ -45,3 +60,17 @@ class IdfMobiliteEntity(CoordinatorEntity[IdfMobiliteCoordinator]):
     def available(self) -> bool:
         """Return True when the last poll produced data for this stop."""
         return super().available and self.stop_data is not None
+
+
+class TrafficEntity(IdfMobiliteEntity):
+    """An entity showing traffic messages.
+
+    homeassistant.update_entity on it refreshes the messages, not the
+    departures: an automation can drive each at its own pace.
+    """
+
+    async def async_update(self) -> None:
+        """Refresh the traffic messages now."""
+        if not self.enabled:
+            return
+        await self.coordinator.messages.async_request_refresh()
