@@ -21,6 +21,13 @@ versioned by the `contract_version` attribute and described by the JSON Schema
 Changing or removing a key there is a breaking change for the cards; adding one
 is not (add it to the schema too).
 
+Since cards v0.3.0 the contract also covers entities the cards find by
+`translation_key`, outside the schema: on the "PRIM API" device of the same
+config entry, `quota_<api>`, `requests_today` (attributes `by_api`,
+`by_reason`) and `requests_saved_today` (`baseline`, `saved_percent`). The
+network traffic card discovers every `next_departure` sensor through the
+registry. Renaming one of these keys or attributes breaks the cards too.
+
 ## Commands
 
 ```bash
