@@ -525,6 +525,9 @@ async def test_collection_sensors(hass: HomeAssistant, servers: FakeServers) -> 
     assert state.attributes["by_api"]["stop_monitoring"] == 2
     assert state.attributes["by_reason"] == {"default": 2}
     assert hass.states.get(saved).attributes["saved_percent"] == 0.0
+    # It can go down during a sync: a measurement, never a total.
+    assert hass.states.get(saved).attributes["state_class"] == "measurement"
+    assert hass.states.get(today).attributes["state_class"] == "total_increasing"
 
 
 async def test_collection_mode_option(
