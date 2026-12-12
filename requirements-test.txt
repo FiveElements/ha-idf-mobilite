@@ -1,0 +1,4 @@
+-r requirements-lint.in
+pytest-homeassistant==2026.12.2
+pytest-cov==7.1.0
+mypy==1.18.2

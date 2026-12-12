@@ -1,0 +1,153 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Clé API PRIM",
+        "description": "Créez un compte sur {url} et générez un jeton. Les arrêts s'ajoutent ensuite depuis la page de l'intégration (« Ajouter un arrêt »).",
+        "data": {
+          "api_key": "Clé API"
+        },
+        "data_description": {
+          "api_key": "Jeton généré sur le portail PRIM, rubrique « Mon jeton d'authentification »."
+        }
+      },
+      "reauth_confirm": {
+        "title": "Nouvelle clé API PRIM",
+        "description": "PRIM refuse la clé actuelle.",
+        "data": {
+          "api_key": "Clé API"
+        },
+        "data_description": {
+          "api_key": "Jeton généré sur le portail PRIM, rubrique « Mon jeton d'authentification »."
+        }
+      },
+      "reconfigure": {
+        "title": "Changer de clé API",
+        "description": "Les arrêts configurés sont conservés.",
+        "data": {
+          "api_key": "Clé API"
+        },
+        "data_description": {
+          "api_key": "Jeton généré sur le portail PRIM, rubrique « Mon jeton d'authentification »."
+        }
+      }
+    },
+    "error": {
+      "invalid_auth": "Clé API refusée par PRIM.",
+      "cannot_connect": "Impossible de joindre PRIM."
+    },
+    "abort": {
+      "already_configured": "Cette clé API est déjà configurée.",
+      "reauth_successful": "Clé API mise à jour.",
+      "reconfigure_successful": "Clé API mise à jour."
+    }
+  },
+  "config_subentries": {
+    "stop": {
+      "entry_type": "Arrêt",
+      "initiate_flow": {
+        "user": "Ajouter un arrêt",
+        "reconfigure": "Modifier l'arrêt"
+      },
+      "step": {
+        "user": {
+          "title": "Rechercher un arrêt",
+          "data": {
+            "query": "Recherche"
+          },
+          "data_description": {
+            "query": "Nom de l'arrêt ou de la gare (ex. « Gare de Lyon »), ou identifiant IDFM / SIRI (ex. IDFM:monomodalStopPlace:45102, STIF:StopArea:SP:45102:)."
+          }
+        },
+        "select": {
+          "title": "Choisir l'arrêt",
+          "data": {
+            "stop": "Arrêt"
+          },
+          "data_description": {
+            "stop": "Arrêt, commune, modes et lignes trouvés dans l'open data IDFM."
+          }
+        },
+        "configure": {
+          "title": "{stop}",
+          "data": {
+            "name": "Nom affiché",
+            "monitoring_refs": "Quais (directions)",
+            "lines": "Lignes à afficher",
+            "max_departures": "Nombre de départs"
+          },
+          "data_description": {
+            "name": "Nom de l'appareil et préfixe des entités.",
+            "monitoring_refs": "Sans sélection, tous les quais de l'arrêt sont surveillés. Une requête PRIM par quai et par cycle.",
+            "lines": "Sans sélection, toutes les lignes desservant l'arrêt sont affichées.",
+            "max_departures": "Départs conservés dans les attributs de l'entité « Prochain départ »."
+          }
+        },
+        "reconfigure": {
+          "title": "Modifier l'arrêt",
+          "data": {
+            "name": "Nom affiché",
+            "lines": "Lignes à afficher",
+            "max_departures": "Nombre de départs"
+          },
+          "data_description": {
+            "name": "Nom de l'appareil et préfixe des entités.",
+            "lines": "Sans sélection, toutes les lignes desservant l'arrêt sont affichées.",
+            "max_departures": "Départs conservés dans les attributs de l'entité « Prochain départ »."
+          }
+        }
+      },
+      "error": {
+        "no_stop_found": "Aucun arrêt trouvé.",
+        "invalid_stop_id": "Identifiant d'arrêt non reconnu.",
+        "cannot_connect": "Open data IDFM injoignable."
+      },
+      "abort": {
+        "already_configured": "Cet arrêt est déjà surveillé.",
+        "reconfigure_successful": "Arrêt mis à jour.",
+        "unknown": "Recherche expirée, recommencez."
+      }
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Fréquences d'interrogation",
+        "data": {
+          "scan_interval": "Départs",
+          "message_interval": "Messages trafic"
+        },
+        "data_description": {
+          "scan_interval": "Secondes entre deux relevés des départs. Chaque quai coûte une requête PRIM par relevé.",
+          "message_interval": "Secondes entre deux relevés des messages trafic. Une requête par ligne suivie."
+        }
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "next_departure": {
+        "name": "Prochain départ"
+      },
+      "minutes_until_next": {
+        "name": "Minutes avant départ"
+      },
+      "traffic_messages": {
+        "name": "Messages trafic"
+      }
+    },
+    "binary_sensor": {
+      "disruption": {
+        "name": "Perturbation"
+      }
+    }
+  },
+  "exceptions": {
+    "update_failed": {
+      "message": "Mise à jour PRIM impossible : {error}"
+    },
+    "invalid_auth": {
+      "message": "PRIM refuse la clé API."
+    }
+  }
+}

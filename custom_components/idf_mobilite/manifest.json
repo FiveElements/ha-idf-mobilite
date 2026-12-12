@@ -1,0 +1,16 @@
+{
+  "domain": "idf_mobilite",
+  "name": "Île-de-France Mobilités (PRIM)",
+  "codeowners": [
+    "@jmorille"
+  ],
+  "config_flow": true,
+  "dependencies": [],
+  "documentation": "https://fiveelements.github.io/ha-idf-mobilite/",
+  "integration_type": "service",
+  "iot_class": "cloud_polling",
+  "issue_tracker": "https://github.com/FiveElements/ha-idf-mobilite/issues",
+  "quality_scale": "platinum",
+  "requirements": [],
+  "version": "0.0.0"
+}

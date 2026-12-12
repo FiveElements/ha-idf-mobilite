@@ -1,0 +1,26 @@
+{
+  "entity": {
+    "sensor": {
+      "next_departure": {
+        "default": "mdi:bus-clock"
+      },
+      "minutes_until_next": {
+        "default": "mdi:timer-sand"
+      },
+      "traffic_messages": {
+        "default": "mdi:message-alert-outline",
+        "state": {
+          "0": "mdi:message-outline"
+        }
+      }
+    },
+    "binary_sensor": {
+      "disruption": {
+        "default": "mdi:alert-circle-outline",
+        "state": {
+          "off": "mdi:check-circle-outline"
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,153 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "PRIM API key",
+        "description": "Create an account on {url} and generate a token. Stops are added afterwards from the integration page (“Add a stop”).",
+        "data": {
+          "api_key": "API key"
+        },
+        "data_description": {
+          "api_key": "Token generated on the PRIM portal, under “My authentication token”."
+        }
+      },
+      "reauth_confirm": {
+        "title": "New PRIM API key",
+        "description": "PRIM rejects the current key.",
+        "data": {
+          "api_key": "API key"
+        },
+        "data_description": {
+          "api_key": "Token generated on the PRIM portal, under “My authentication token”."
+        }
+      },
+      "reconfigure": {
+        "title": "Change the API key",
+        "description": "Configured stops are kept.",
+        "data": {
+          "api_key": "API key"
+        },
+        "data_description": {
+          "api_key": "Token generated on the PRIM portal, under “My authentication token”."
+        }
+      }
+    },
+    "error": {
+      "invalid_auth": "PRIM rejected the API key.",
+      "cannot_connect": "Cannot reach PRIM."
+    },
+    "abort": {
+      "already_configured": "This API key is already configured.",
+      "reauth_successful": "API key updated.",
+      "reconfigure_successful": "API key updated."
+    }
+  },
+  "config_subentries": {
+    "stop": {
+      "entry_type": "Stop",
+      "initiate_flow": {
+        "user": "Add a stop",
+        "reconfigure": "Edit stop"
+      },
+      "step": {
+        "user": {
+          "title": "Search for a stop",
+          "data": {
+            "query": "Search"
+          },
+          "data_description": {
+            "query": "Stop or station name (e.g. “Gare de Lyon”), or an IDFM / SIRI id (e.g. IDFM:monomodalStopPlace:45102, STIF:StopArea:SP:45102:)."
+          }
+        },
+        "select": {
+          "title": "Choose the stop",
+          "data": {
+            "stop": "Stop"
+          },
+          "data_description": {
+            "stop": "Stop, town, modes and lines found in IDFM open data."
+          }
+        },
+        "configure": {
+          "title": "{stop}",
+          "data": {
+            "name": "Display name",
+            "monitoring_refs": "Platforms (directions)",
+            "lines": "Lines to show",
+            "max_departures": "Number of departures"
+          },
+          "data_description": {
+            "name": "Name of the device and prefix of its entities.",
+            "monitoring_refs": "With none selected, every platform of the stop is monitored. One PRIM request per platform per cycle.",
+            "lines": "With none selected, every line serving the stop is shown.",
+            "max_departures": "Departures kept in the attributes of the “Next departure” entity."
+          }
+        },
+        "reconfigure": {
+          "title": "Edit stop",
+          "data": {
+            "name": "Display name",
+            "lines": "Lines to show",
+            "max_departures": "Number of departures"
+          },
+          "data_description": {
+            "name": "Name of the device and prefix of its entities.",
+            "lines": "With none selected, every line serving the stop is shown.",
+            "max_departures": "Departures kept in the attributes of the “Next departure” entity."
+          }
+        }
+      },
+      "error": {
+        "no_stop_found": "No stop found.",
+        "invalid_stop_id": "Unrecognised stop identifier.",
+        "cannot_connect": "Cannot reach IDFM open data."
+      },
+      "abort": {
+        "already_configured": "This stop is already monitored.",
+        "reconfigure_successful": "Stop updated.",
+        "unknown": "Search expired, start again."
+      }
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Polling intervals",
+        "data": {
+          "scan_interval": "Departures",
+          "message_interval": "Traffic messages"
+        },
+        "data_description": {
+          "scan_interval": "Seconds between two departure polls. Each platform costs one PRIM request per poll.",
+          "message_interval": "Seconds between two traffic message polls. One request per followed line."
+        }
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "next_departure": {
+        "name": "Next departure"
+      },
+      "minutes_until_next": {
+        "name": "Minutes until departure"
+      },
+      "traffic_messages": {
+        "name": "Traffic messages"
+      }
+    },
+    "binary_sensor": {
+      "disruption": {
+        "name": "Disruption"
+      }
+    }
+  },
+  "exceptions": {
+    "update_failed": {
+      "message": "PRIM update failed: {error}"
+    },
+    "invalid_auth": {
+      "message": "PRIM rejects the API key."
+    }
+  }
+}
