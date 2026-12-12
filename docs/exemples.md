@@ -97,7 +97,9 @@ actions:
 
 L'interrogation automatique étant désactivée (voir
 [Configuration](configuration.md#piloter-les-releves-par-automatisation)),
-relever les départs toutes les minutes en semaine de 7 h à 9 h seulement :
+relever les départs toutes les minutes en semaine de 7 h à 9 h seulement (la
+[collecte intelligente](#actualiser-pendant-les-trajets-sans-automatisation)
+fait la même chose sans automatisation) :
 
 ```yaml
 triggers:
@@ -130,6 +132,30 @@ actions:
   - action: "switch.turn_{{ trigger.id }}"
     target:
       entity_id: switch.gare_de_lyon_interrogation
+```
+
+## Actualiser pendant les trajets, sans automatisation
+
+Plutôt que de couper l'interrogation et de relever par automatisation, donner à
+l'arrêt une **entité de demande** (section « Collecte intelligente » de l'arrêt,
+voir [Configuration](configuration.md#collecte-intelligente)), par exemple un
+planning `schedule.trajets_du_matin` actif de 7 h à 9 h en semaine : l'arrêt est
+chaud pendant le planning, froid le reste du temps, sans une ligne de YAML.
+
+## Surveiller un arrêt avant de partir
+
+Garder un arrêt chaud 20 min quand l'écran de l'entrée s'allume :
+
+```yaml
+triggers:
+  - trigger: state
+    entity_id: binary_sensor.ecran_entree
+    to: "on"
+actions:
+  - action: idf_mobilite.watch
+    data:
+      device_id: 0123456789abcdef0123456789abcdef
+      minutes: 20
 ```
 
 ## Prochains départs dans un script

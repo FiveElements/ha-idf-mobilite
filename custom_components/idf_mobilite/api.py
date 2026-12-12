@@ -300,6 +300,8 @@ class QuotaTracker:
             for api, (rate, burst, concurrency) in _BUCKETS.items()
         }
         self._planned: dict[ApiName, float] = {}
+        # Requests sent per family since the start (counters of the day).
+        self._sent: dict[ApiName, int] = {}
         self._listeners: list[Callable[[], None]] = []
 
     def now(self) -> datetime:
@@ -438,6 +440,10 @@ class QuotaTracker:
         """Note how many requests per hour the polling of a family plans."""
         self._planned[api] = per_hour
 
+    def sent(self) -> dict[str, int]:
+        """Return the requests sent per family since the start."""
+        return {str(api): count for api, count in self._sent.items()}
+
     def planned_per_hour(self, api: ApiName) -> float | None:
         """Return the planned requests per hour of a family."""
         return self._planned.get(api)
@@ -486,6 +492,7 @@ class QuotaTracker:
         state = self._apis[api]
         async with state.semaphore:
             await state.bucket.acquire(self._monotonic, self._sleep)
+            self._sent[api] = self._sent.get(api, 0) + 1
             yield
 
     def as_dict(self) -> dict[str, Any]:

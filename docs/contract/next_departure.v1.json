@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://fiveelements.github.io/ha-idf-mobilite/contract/next_departure.v1.json",
   "title": "Attributes of the next_departure sensor (contract version 1)",
-  "description": "What the Lovelace cards read. Keys are only ever added: additionalProperties stays true everywhere, and contract_version is raised only if a key had to go or change type. Keys added in v0.2.0 are described but not required, so a card still reads an older integration.",
+  "description": "What the Lovelace cards read. Keys are only ever added: additionalProperties stays true everywhere, and contract_version is raised only if a key had to go or change type. Keys added from v0.2.0 on are described but not required, so a card still reads an older integration.",
   "type": "object",
   "additionalProperties": true,
   "required": [
@@ -132,6 +132,50 @@
           ]
         }
       }
+    },
+    "interest": {
+      "description": "Smart collection level of the stop (added in v0.4.0).",
+      "enum": [
+        "hot",
+        "warm",
+        "cold",
+        "suspended",
+        "manual",
+        null
+      ]
+    },
+    "interest_reason": {
+      "description": "Why the stop has its level: explicit, watch, window, habit, presence, automation, default, none, switch, idle, quota, manual. An open list: a card must accept an unknown value.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "poll_interval": {
+      "description": "Current poll interval of the stop in seconds; null while suspended or polled on request only.",
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 0
+    },
+    "freshness": {
+      "description": "How fresh the board is: fresh (polled within 2 min), recent (spaced out as planned), stale (a quay failing or a poll overdue), restored (from before a restart), none (no board).",
+      "enum": [
+        "fresh",
+        "recent",
+        "stale",
+        "restored",
+        "none"
+      ]
+    },
+    "data_age": {
+      "description": "Seconds since the oldest poll shown (last_update); null without a board.",
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 0
     }
   },
   "$defs": {
@@ -332,6 +376,14 @@
           ],
           "format": "date-time",
           "description": "v0.2.0. When to leave the origin zone to catch this departure (UTC, whole minute); null when walking is off or unknown."
+        },
+        "observed_at": {
+          "description": "When the quay of this departure was polled (added in v0.4.0).",
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
         }
       }
     },
@@ -567,7 +619,8 @@
           "mode": "tram",
           "color": "#CF009E",
           "text_color": "#FFFFFF",
-          "leave_at": "2026-12-12T07:54:00+00:00"
+          "leave_at": "2026-12-12T07:54:00+00:00",
+          "observed_at": "2026-12-12T08:00:00+00:00"
         },
         {
           "line_ref": "STIF:Line::C09002:",
@@ -600,7 +653,8 @@
           "mode": "bus",
           "color": "#82C8E6",
           "text_color": "#000000",
-          "leave_at": null
+          "leave_at": null,
+          "observed_at": "2026-12-12T08:00:00+00:00"
         },
         {
           "line_ref": "STIF:Line::C09003:",
@@ -635,7 +689,8 @@
           "mode": "rail",
           "color": "#FFBE00",
           "text_color": "#000000",
-          "leave_at": "2026-12-12T08:02:00+00:00"
+          "leave_at": "2026-12-12T08:02:00+00:00",
+          "observed_at": "2026-12-12T08:00:00+00:00"
         }
       ],
       "messages": [
@@ -708,7 +763,12 @@
         "margin": 2,
         "warn_before": 5,
         "source": "estimate"
-      }
+      },
+      "interest": "hot",
+      "interest_reason": "window",
+      "poll_interval": 60,
+      "freshness": "fresh",
+      "data_age": 25
     }
   ]
 }

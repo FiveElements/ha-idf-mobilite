@@ -9,12 +9,12 @@ from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
-from custom_components.idf_mobilite.const import CONF_ADAPTIVE_POLLING, DOMAIN
-from custom_components.idf_mobilite.coordinator import (
+from custom_components.idf_mobilite.collector import (
     FAR_INTERVAL,
     MID_INTERVAL,
     poll_delay,
 )
+from custom_components.idf_mobilite.const import CONF_ADAPTIVE_POLLING, DOMAIN
 from homeassistant.const import CONF_API_KEY
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
@@ -37,6 +37,12 @@ DELAY = "sensor.gare_demo_next_departure_delay"
 STATUS = "sensor.gare_demo_next_departure_status"
 LAST = "sensor.gare_demo_last_poll"
 BASE = timedelta(seconds=60)
+# Every interval gets +/- 10 % of jitter: quays polled together drift apart.
+TICK = 67
+
+
+def _about(value: timedelta, expected: timedelta) -> bool:
+    return expected * 0.9 - timedelta(seconds=1) <= value <= expected * 1.1
 
 
 @pytest.mark.parametrize(
@@ -100,15 +106,15 @@ async def test_far_quay_not_polled_next_tick(
     _far_b(servers)
     await _setup(hass, entry)
     # Two polls at the base interval while nothing is known.
-    await _advance(hass, freezer, 61)
-    await _advance(hass, freezer, 61)
+    await _advance(hass, freezer, TICK)
+    await _advance(hass, freezer, TICK)
     assert (_calls(servers, QUAY_A), _calls(servers, QUAY_B)) == (3, 3)
     departures = entry.runtime_data.departures
     due = departures.next_due(QUAY_B)
     assert due is not None
-    assert due - dt_util.utcnow() == FAR_INTERVAL
-    await _advance(hass, freezer, 61)
-    await _advance(hass, freezer, 61)
+    assert _about(due - dt_util.utcnow(), FAR_INTERVAL)
+    await _advance(hass, freezer, TICK)
+    await _advance(hass, freezer, TICK)
     assert (_calls(servers, QUAY_A), _calls(servers, QUAY_B)) == (5, 3)
     next_poll = hass.states.get(NEXT).attributes["next_poll"]
     assert dt_util.parse_datetime(next_poll) == departures.next_due(QUAY_A)
@@ -130,15 +136,15 @@ async def test_quay_back_to_base_before_departure(
         )
     )
     await _setup(hass, entry)
-    await _advance(hass, freezer, 61)
-    await _advance(hass, freezer, 61)
+    await _advance(hass, freezer, TICK)
+    await _advance(hass, freezer, TICK)
     departures = entry.runtime_data.departures
     # 31 min ahead: 5 min, capped, then at most what is left beyond 20 min.
-    assert departures.next_due(QUAY_B) - dt_util.utcnow() == MID_INTERVAL
-    await _advance(hass, freezer, 5 * 60)
+    assert _about(departures.next_due(QUAY_B) - dt_util.utcnow(), MID_INTERVAL)
+    await _advance(hass, freezer, 5.5 * 60)
     assert departures.next_due(QUAY_B) - dt_util.utcnow() <= timedelta(minutes=6)
     await _advance(hass, freezer, 6 * 60)
-    assert departures.next_due(QUAY_B) - dt_util.utcnow() == BASE
+    assert _about(departures.next_due(QUAY_B) - dt_util.utcnow(), BASE)
 
 
 async def test_adaptive_polling_option_off(
@@ -153,7 +159,7 @@ async def test_adaptive_polling_option_off(
     )
     await _setup(hass, entry)
     for _ in range(4):
-        await _advance(hass, freezer, 61)
+        await _advance(hass, freezer, TICK)
     assert _calls(servers, QUAY_B) == 5
 
 
@@ -168,6 +174,9 @@ async def test_update_entity_polls_every_quay(
     await _setup(hass, entry)
     for _ in range(3):
         await _advance(hass, freezer, 61)
+    # Past the cooldown of an explicit request, whatever the jitter of the
+    # last poll: no timer fires in between.
+    freezer.tick(timedelta(seconds=25))
     count = _calls(servers, QUAY_B)
     await hass.services.async_call(
         "homeassistant", "update_entity", {"entity_id": NEXT}, blocking=True
@@ -242,7 +251,7 @@ async def test_failing_quay_backs_off(
 
     servers.set("stop-monitoring", a_fails)
     departures = entry.runtime_data.departures
-    await _advance(hass, freezer, 61)
+    await _advance(hass, freezer, TICK)
     wait = departures.next_due(QUAY_A) - dt_util.utcnow()
     assert timedelta(seconds=27) <= wait <= timedelta(seconds=33)
     await _advance(hass, freezer, 34)
@@ -263,6 +272,9 @@ async def test_stretch_slows_polling(
     await _setup(hass, entry)
     # 100 requests left for the day: polling has to spread them.
     servers.quota_headers["stop-monitoring"] = {"x-ratelimit-remaining-day": "100"}
-    await _advance(hass, freezer, 61)
+    await _advance(hass, freezer, TICK)
     departures = entry.runtime_data.departures
-    assert departures.next_due(QUAY_A) - dt_util.utcnow() == BASE * 10
+    # Only hot stops (no signal configured): the last step of the ladder
+    # stretches every interval, as before smart collection.
+    assert departures.collector.degradation == 5
+    assert _about(departures.next_due(QUAY_A) - dt_util.utcnow(), BASE * 10)

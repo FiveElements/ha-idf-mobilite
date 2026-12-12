@@ -13,13 +13,12 @@ only when that feed has been unavailable for a while.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 import logging
 import math
-import random
-from typing import Any, Final
+from typing import TYPE_CHECKING, Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
@@ -39,9 +38,23 @@ from .api import (
     QuotaTracker,
 )
 from .board import first_running, is_gone, is_running, traffic_status
+from .collector import (
+    REACH_MAX,
+    WAKE_MIN,
+    Collector,
+    Fetch,
+    Interest,
+    Mode,
+    Outcome,
+    Reason,
+    StopDecision,
+    StopSignals,
+    freshness,
+)
 from .const import (
     CONF_ADAPTIVE_POLLING,
     CONF_ALERT_LINES,
+    CONF_COLLECTION_MODE,
     CONF_COMMUNE,
     CONF_DELAY_THRESHOLD,
     CONF_DETOUR,
@@ -62,6 +75,7 @@ from .const import (
     CONF_WALK_SPEED,
     CONF_WARN_BEFORE,
     DEFAULT_ADAPTIVE_POLLING,
+    DEFAULT_COLLECTION_MODE,
     DEFAULT_DELAY_THRESHOLD,
     DEFAULT_DETOUR,
     DEFAULT_MARGIN,
@@ -93,6 +107,7 @@ from .walk import (
     Walk,
     coords_from_stored,
     estimate,
+    floor_minute,
     haversine,
     leave_at,
     leave_in,
@@ -101,6 +116,9 @@ from .walk import (
     rounded_distance,
     valid_coords,
 )
+
+if TYPE_CHECKING:
+    from .demand import DemandTracker
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -118,26 +136,17 @@ STALE_DEPARTURES_MAX_AGE = timedelta(minutes=30)
 _DEFAULT_COLOR = "#6E6E6E"
 _DEFAULT_TEXT_COLOR = "#FFFFFF"
 
-# Adaptive polling: a quay whose next departure is within NEAR_HORIZON is
-# polled every scan interval; beyond, every MID_INTERVAL, and every
-# FAR_INTERVAL beyond an hour or with nothing announced (night).
-NEAR_HORIZON: Final = timedelta(minutes=20)
-MID_INTERVAL: Final = timedelta(minutes=5)
-FAR_INTERVAL: Final = timedelta(minutes=15)
-# Quays due within this window are polled together, not in a string of
-# refreshes seconds apart.
-_DUE_SLACK = timedelta(seconds=5)
-_MIN_REFRESH = timedelta(seconds=10)
-# A failing quay waits 30 s, 60 s, 120 s… up to 10 min, with some jitter so
-# that quays failing together do not retry together.
-_QUAY_BACKOFF = timedelta(seconds=30)
-_QUAY_BACKOFF_MAX = timedelta(minutes=10)
-# The first polls after a start use the scan interval: nothing is known yet.
-_WARMUP_POLLS = 2
+# Version of the collector's store (boards, counters), apart from the
+# store of the polling switches.
+_COLLECTOR_STORE_VERSION = 1
+# The collector's store is written at most this often.
+_COLLECTOR_SAVE_DELAY = 120
 _CATEGORY_RANK = {category: rank for rank, category in enumerate(CATEGORY_ORDER)}
 
 type IdfMobiliteConfigEntry = ConfigEntry[IdfMobiliteRuntime]
 type EventListener = Callable[[str, dict[str, Any]], None]
+type SignalsProvider = Callable[[list[StopConfig], datetime], dict[str, StopSignals]]
+type ExplicitListener = Callable[[set[str], datetime], None]
 
 
 def line_attributes(info: dict[str, Any], line_id: str | None) -> dict[str, Any]:
@@ -157,22 +166,6 @@ def line_attributes(info: dict[str, Any], line_id: str | None) -> dict[str, Any]
         "color": f"#{color}" if color else _DEFAULT_COLOR,
         "text_color": f"#{text_color}" if text_color else _DEFAULT_TEXT_COLOR,
     }
-
-
-def poll_delay(
-    first_in: timedelta | None, base: timedelta, near: timedelta = NEAR_HORIZON
-) -> timedelta:
-    """Return how long a quay can wait before its next poll.
-
-    The quay is back to the base interval by the time its next departure is
-    near, so an announced delay is seen at least NEAR_HORIZON ahead.
-    """
-    if first_in is None:
-        return max(base, FAR_INTERVAL)
-    if first_in <= near:
-        return base
-    cap = MID_INTERVAL if first_in <= near + timedelta(minutes=40) else FAR_INTERVAL
-    return max(base, min(cap, first_in - near))
 
 
 def _describe(err: BaseException) -> str:
@@ -274,6 +267,12 @@ class StopData:
     reachable: dict[str, Any] | None = None
     # The messages could not be refreshed: a missing one may still run.
     messages_failed: bool = False
+    # Smart collection: level, why, interval (s), freshness, age (s).
+    interest: str = Interest.HOT.value
+    interest_reason: str = Reason.DEFAULT.value
+    poll_interval: int | None = None
+    freshness: str = "none"
+    data_age: int | None = None
 
 
 @dataclass(slots=True)
@@ -286,13 +285,9 @@ class _QuayBoard:
 
 @dataclass(slots=True)
 class _QuayState:
-    """Polling state of one quay."""
+    """The last board of one quay and its error; the collector schedules it."""
 
     board: _QuayBoard | None = None
-    # None: due at the next refresh.
-    next_due: datetime | None = None
-    failures: int = 0
-    polls: int = 0
     error: str | None = None
 
 
@@ -315,6 +310,8 @@ class IdfMobiliteRuntime:
     messages: MessagesCoordinator
     quota: QuotaTracker
     feed: DisruptionFeed
+    # Set right after the coordinators (demand.py hooks into them).
+    demand: DemandTracker = field(init=False)
 
 
 class DeparturesCoordinator(DataUpdateCoordinator[dict[str, StopData]]):
@@ -354,9 +351,27 @@ class DeparturesCoordinator(DataUpdateCoordinator[dict[str, StopData]]):
         self._line_info_absent: set[str] = set()
         self._quays: dict[str, _QuayState] = {}
         self._failing_refs: set[str] = set()
-        # A refresh asked for (homeassistant.update_entity, an automation)
-        # polls every quay; only the timer polls the due ones.
+        # A refresh asked for (idf_mobilite.refresh, the switch turned on)
+        # polls every quay of the stops polled; the timer polls the due ones,
+        # update_entity the quays of its stop.
         self._poll_all = False
+        # Polling disabled in the system options: the collector is passive,
+        # polls only on request, and every request polls every quay.
+        mode = str(entry.options.get(CONF_COLLECTION_MODE, DEFAULT_COLLECTION_MODE))
+        self.collector = Collector(
+            Mode(mode) if mode in Mode.__members__.values() else Mode.BALANCED,
+            self.base_interval,
+            passive=entry.pref_disable_polling,
+            adaptive=self.adaptive,
+        )
+        # Set by the demand tracker (demand.py): the signals of every stop,
+        # and the hook of an explicit request.
+        self.signals_provider: SignalsProvider | None = None
+        self.explicit_listener: ExplicitListener | None = None
+        self._collector_store: Store[dict[str, Any]] = Store(
+            hass, _COLLECTOR_STORE_VERSION, f"{DOMAIN}.{entry.entry_id}.collector"
+        )
+        self._first_useful_cache: dict[str, dict[str, timedelta | None]] = {}
         self.seen_lines: set[str] = set()
         # When a poll last ran (idf_mobilite.refresh keeps a cooldown).
         self.last_poll: datetime | None = None
@@ -379,6 +394,14 @@ class DeparturesCoordinator(DataUpdateCoordinator[dict[str, StopData]]):
     def polling(self) -> bool:
         """Return False when the user turned automatic polling off."""
         return not self.config_entry.pref_disable_polling
+
+    def published_polling(self, data: StopData | None) -> bool:
+        """Return the polling flag of the contract, for every publisher.
+
+        False when the entry's system options disable polling, or when the
+        stop is not polled: the sensor and get_departures must agree.
+        """
+        return self.polling and (data.polling if data else True)
 
     def stops(self) -> list[StopConfig]:
         """Return the configured stops."""
@@ -480,19 +503,68 @@ class DeparturesCoordinator(DataUpdateCoordinator[dict[str, StopData]]):
         }
 
     def next_due(self, ref: str) -> datetime | None:
-        """Return when a quay is next polled, None when it is due now."""
-        state = self._quays.get(ref)
-        return state.next_due if state else None
+        """Return when a quay is next polled, None when not scheduled."""
+        quay = self.collector.quays().get(ref)
+        return quay.next_due if quay else None
+
+    def decision(self, subentry_id: str) -> StopDecision | None:
+        """Return the collection level of a stop, None before the first plan."""
+        return self.collector.decisions.get(subentry_id)
 
     async def async_refresh(self) -> None:
-        """Refresh now, every quay of every stop."""
+        """Refresh now, every quay of every stop polled."""
         self._poll_all = True
         await super().async_refresh()
 
     async def async_request_refresh(self) -> None:
-        """Ask for a refresh of every quay (update_entity, automations)."""
+        """Ask for a refresh of every quay of the stops polled."""
         self._poll_all = True
         await super().async_request_refresh()
+
+    async def async_replan(self) -> None:
+        """Plan again now: a signal changed (a window opened, a watch).
+
+        Polls only what the new levels make due; nothing in passive mode,
+        where polling waits for a request.
+        """
+        if self.collector.passive or self.data is None:
+            return
+        await DataUpdateCoordinator.async_request_refresh(self)
+
+    async def async_request_stops_marked(self) -> None:
+        """Poll the quays already marked due (a watch)."""
+        await DataUpdateCoordinator.async_request_refresh(self)
+
+    async def async_request_stops(self, subentry_ids: set[str]) -> None:
+        """Poll the quays of some stops, asked for (update_entity, refresh).
+
+        The stops get hot for a while. In passive mode (polling disabled in
+        the system options) every quay of the entry is polled, as before
+        smart collection. A quay polled less than the cooldown ago is not
+        polled again: an automation calling every second costs nothing.
+        """
+        now = dt_util.utcnow()
+        stops = self.stops()
+        if self.collector.passive:
+            refs = [ref for stop in self.active_stops() for ref in stop.monitoring_refs]
+        else:
+            refs = [
+                ref
+                for stop in stops
+                if stop.subentry_id in subentry_ids
+                for ref in stop.monitoring_refs
+            ]
+        self.collector.sync_refs({s.subentry_id: s.monitoring_refs for s in stops})
+        marked = self.collector.mark_due(
+            sorted(set(refs)), now, cooldown=self.collector.cooldown()
+        )
+        # Counted first: the listener checks the passive usage (migration).
+        if self.collector.passive:
+            self.collector.note_passive_request(dt_util.now().date(), len(marked))
+        if self.explicit_listener is not None:
+            self.explicit_listener(subentry_ids, now)
+        if marked or not self.collector.passive:
+            await DataUpdateCoordinator.async_request_refresh(self)
 
     async def _async_setup(self) -> None:
         """Read the switched-off stops, then follow the clock and the messages.
@@ -507,6 +579,23 @@ class DeparturesCoordinator(DataUpdateCoordinator[dict[str, StopData]]):
                 for sid in stored["polling_off"]
                 if isinstance(sid, str) and sid in known
             }
+        # Boards of before the restart: shown at once, polled on their own
+        # schedule rather than all together.
+        self.collector.sync_refs(
+            {stop.subentry_id: stop.monitoring_refs for stop in self.stops()}
+        )
+        now = dt_util.utcnow()
+        restored = self.collector.load(
+            await self._collector_store.async_load(), now, dt_util.now().date()
+        )
+        for ref, (fetched, departures) in restored.items():
+            self._quay(ref).board = _QuayBoard(fetched, departures)
+        if self.collector.passive:
+            _LOGGER.info(
+                "Polling disabled in the entry's system options: polling only on"
+                " request"
+            )
+        self.config_entry.async_on_unload(self._async_save_collector)
         self.config_entry.async_on_unload(
             async_track_utc_time_change(self.hass, self._async_minute_tick, second=0)
         )
@@ -531,7 +620,7 @@ class DeparturesCoordinator(DataUpdateCoordinator[dict[str, StopData]]):
         A stop switched off fires nothing; switched back on, it takes a new
         reference first.
         """
-        if not data.polling:
+        if stop.subentry_id in self.polling_off:
             self._detectors.pop(stop.subentry_id, None)
             return
         detector = self._detectors.get(stop.subentry_id)
@@ -544,61 +633,155 @@ class DeparturesCoordinator(DataUpdateCoordinator[dict[str, StopData]]):
             data.messages,
             now,
             messages_failed=data.messages_failed,
-            leave=self._leave_target(data, now),
+            leaves=self._leave_targets(data, now, stop.walk.alert_lines),
         )
         for event_type, event_data in events:
             for listener in list(self._event_listeners.get(stop.subentry_id, [])):
                 listener(event_type, event_data)
 
     @staticmethod
-    def _leave_target(data: StopData, now: datetime) -> dict[str, Any] | None:
-        """Return the departure to walk to, with what the leave events need."""
-        target, walk = data.reachable, data.walk
-        if target is None or walk is None:
-            return None
-        when = parse_datetime(target.get("leave_at"))
-        expected = parse_datetime(target.get("expected"))
-        if when is None or expected is None:
-            return None
-        return {
-            **target,
-            "leave_in": leave_in(when, now),
-            "warn_before": walk["warn_before"],
-            "walk_time": walk["minutes"],
-            "departure_time": dt_util.as_local(expected).strftime("%H:%M"),
-        }
+    def _leave_targets(
+        data: StopData, now: datetime, alert_lines: Collection[str]
+    ) -> list[dict[str, Any]]:
+        """Return every departure one can still walk to, for the leave events.
+
+        Not only the next reachable one: an alert filtered on a line or a
+        destination would never fire while another bus leaves first. Same
+        rules as next_reachable (running, on the alert lines when chosen,
+        leave_at not past), earliest first.
+        """
+        walk = data.walk
+        if walk is None:
+            return []
+        floor = floor_minute(now)
+        targets: list[tuple[datetime, dict[str, Any]]] = []
+        for dep in data.departures:
+            if dep.get("running") is False or dep.get("status") == "cancelled":
+                continue
+            if alert_lines and dep.get("line_id") not in alert_lines:
+                continue
+            when = parse_datetime(dep.get("leave_at") or "")
+            expected = parse_datetime(dep.get("expected") or "")
+            if when is None or expected is None or when < floor:
+                continue
+            targets.append(
+                (
+                    expected,
+                    {
+                        **dep,
+                        "leave_in": leave_in(when, now),
+                        "warn_before": walk["warn_before"],
+                        "walk_time": walk["minutes"],
+                        "departure_time": dt_util.as_local(expected).strftime("%H:%M"),
+                    },
+                )
+            )
+        targets.sort(key=lambda item: item[0])
+        return [target for _expected, target in targets]
 
     @callback
     def _async_messages_updated(self) -> None:
         """Attach the new messages to the boards."""
         self._async_minute_tick(dt_util.utcnow())
 
+    def _collector_dump(self) -> dict[str, Any]:
+        """Return the collector's store: boards, counters, passive usage."""
+        boards = {
+            ref: state.board.departures
+            for ref, state in self._quays.items()
+            if state.board is not None
+        }
+        return self.collector.dump(boards, dt_util.utcnow())
+
+    async def _async_save_collector(self) -> None:
+        """Write the collector's store now (unload)."""
+        await self._collector_store.async_save(self._collector_dump())
+
+    def _signals(
+        self, stops: list[StopConfig], now: datetime
+    ) -> dict[str, StopSignals]:
+        """Return the signals of every stop; the switch alone without demand."""
+        if self.signals_provider is not None:
+            return self.signals_provider(stops, now)
+        return {
+            stop.subentry_id: StopSignals(
+                gate="switch" if stop.subentry_id in self.polling_off else "open"
+            )
+            for stop in stops
+        }
+
+    def _first_useful(
+        self, stops: list[StopConfig], now: datetime
+    ) -> dict[str, dict[str, timedelta | None]]:
+        """Return, per stop and quay, the wait until a departure one can reach.
+
+        A departure closer than the walk (and its margin) cannot be caught
+        from home: it asks for no close polling.
+        """
+        result: dict[str, dict[str, timedelta | None]] = {}
+        for stop in stops:
+            walks = self._walks(stop, []) or {}
+            margin = timedelta(minutes=stop.walk.margin)
+            lines = set(stop.lines)
+            per_quay: dict[str, timedelta | None] = {}
+            for ref in stop.monitoring_refs:
+                board = self._usable_board(ref, now)
+                walk = walks.get(ref)
+                reach = (
+                    timedelta(seconds=walk.seconds) + margin
+                    if walk and timedelta(seconds=walk.seconds) <= REACH_MAX
+                    else timedelta()
+                )
+                per_quay[ref] = (
+                    self._first_in(board, lines, now, reach) if board else None
+                )
+            result[stop.subentry_id] = per_quay
+        self._first_useful_cache = result
+        return result
+
     async def _async_update_data(self) -> dict[str, StopData]:
-        """Poll the quays that are due, then rebuild every stop."""
+        """Plan, poll the quays that are due, then rebuild every stop."""
         now = dt_util.utcnow()
-        poll_all, self._poll_all = self._poll_all, False
         all_stops = self.stops()
-        known = {ref for stop in all_stops for ref in stop.monitoring_refs}
+        refs_by_stop = {stop.subentry_id: stop.monitoring_refs for stop in all_stops}
+        self.collector.sync_refs(refs_by_stop)
+        known = {ref for refs in refs_by_stop.values() for ref in refs}
         for ref in list(self._quays):
             if ref not in known:
                 del self._quays[ref]
-        # A stop switched off is not polled; its board drains from the cache.
-        # A quay shared with a stop still on is polled for that one.
-        stops = [stop for stop in all_stops if stop.subentry_id not in self.polling_off]
-        refs = sorted({ref for stop in stops for ref in stop.monitoring_refs})
-        if refs:
+        if self._poll_all:
+            self._poll_all = False
+            # A stop switched off is not polled; its board drains from the
+            # cache. A quay shared with a stop still on is polled for it.
+            self.collector.mark_due(
+                sorted(
+                    {
+                        ref
+                        for stop in self.active_stops()
+                        for ref in stop.monitoring_refs
+                    }
+                ),
+                now,
+                cooldown=timedelta(),
+            )
+        plan = self.collector.plan(
+            now,
+            self._signals(all_stops, now),
+            self._first_useful(all_stops, now),
+            lambda planned: self.client.quota.stretch("stop_monitoring", planned),
+        )
+        if plan.fetches:
             self.last_poll = now
-        due = [
-            ref
-            for ref in refs
-            if poll_all
-            or (next_due := self._quay(ref).next_due) is None
-            or next_due <= now + _DUE_SLACK
-        ]
-        await self._async_poll_quays(due, stops, now)
+        await self._async_poll_quays(plan.fetches, all_stops, now)
 
-        usable = {ref for ref in refs if self._usable_board(ref, now) is not None}
-        if refs and not usable:
+        live = {fetch.ref for fetch in plan.fetches} | {
+            ref
+            for sid, decision in plan.decisions.items()
+            if decision.interest is not Interest.SUSPENDED
+            for ref in refs_by_stop.get(sid, [])
+        }
+        usable = {ref for ref in live if self._usable_board(ref, now) is not None}
+        if live and not usable:
             # Nothing to show: no answer, and no recent one to fall back on.
             error = next(
                 (state.error for state in self._quays.values() if state.error),
@@ -619,7 +802,23 @@ class DeparturesCoordinator(DataUpdateCoordinator[dict[str, StopData]]):
         }
         await self._async_update_line_info(self.seen_lines | self.message_lines(), now)
         await self._async_update_stop_coords(all_stops, now)
-        self._schedule_next(refs, now)
+        first_useful = self._first_useful(all_stops, now)
+        wake = self.collector.reschedule(
+            now,
+            first_useful,
+            lambda planned: self.client.quota.stretch("stop_monitoring", planned),
+        )
+        if not self.collector.passive:
+            self.update_interval = max(wake - now, WAKE_MIN)
+            self.messages.set_factor(plan.message_factor)
+        # What the polling plans per hour, for the daily quota projection.
+        self.client.quota.plan(
+            "stop_monitoring", self.collector.planned_per_hour(first_useful, now)
+        )
+        self.collector.counters.roll(dt_util.now().date(), self.client.quota.sent())
+        self._collector_store.async_delay_save(
+            self._collector_dump, _COLLECTOR_SAVE_DELAY
+        )
         return self._build_all(now)
 
     async def _async_update_stop_coords(
@@ -660,34 +859,24 @@ class DeparturesCoordinator(DataUpdateCoordinator[dict[str, StopData]]):
         """Return the polling state of a quay, created on first use."""
         return self._quays.setdefault(ref, _QuayState())
 
-    def _schedule_next(self, refs: list[str], now: datetime) -> None:
-        """Set the refresh timer to the first quay due."""
-        dues = [
-            state.next_due
-            for ref in refs
-            if (state := self._quays.get(ref)) and state.next_due is not None
-        ]
-        wait = min((due - now for due in dues), default=self.base_interval)
-        self.update_interval = min(max(wait, _MIN_REFRESH), FAR_INTERVAL)
-        # What the polling plans per hour, for the daily quota projection.
-        self.client.quota.plan(
-            "stop_monitoring",
-            len(refs) * 3600 / self.base_interval.total_seconds(),
-        )
-
     async def _async_poll_quays(
-        self, refs: list[str], stops: list[StopConfig], now: datetime
+        self, fetches: tuple[Fetch, ...], stops: list[StopConfig], now: datetime
     ) -> None:
         """Poll some quays; the client spaces the requests."""
         results = await asyncio.gather(
-            *(self.client.stop_monitoring(ref) for ref in refs),
+            *(self.client.stop_monitoring(fetch.ref) for fetch in fetches),
             return_exceptions=True,
         )
-        filters = {
-            ref: set(stop.lines) for stop in stops for ref in stop.monitoring_refs
-        }
-        stretch = self.client.quota.stretch("stop_monitoring")
-        for ref, result in zip(refs, results, strict=True):
+        filters: dict[str, set[str] | None] = {}
+        for stop in stops:
+            for ref in stop.monitoring_refs:
+                # A stop showing every line asks for every line of the quay.
+                if not stop.lines or filters.get(ref, set()) is None:
+                    filters[ref] = None
+                else:
+                    filters[ref] = (filters.get(ref) or set()) | set(stop.lines)
+        for fetch, result in zip(fetches, results, strict=True):
+            ref = fetch.ref
             state = self._quay(ref)
             if isinstance(result, PrimAuthError):
                 raise ConfigEntryAuthFailed(
@@ -696,55 +885,68 @@ class DeparturesCoordinator(DataUpdateCoordinator[dict[str, StopData]]):
             if isinstance(result, BaseException):
                 if not isinstance(result, Exception):
                     raise result
-                self._quay_failed(ref, state, result, now)
+                self._quay_failed(fetch, state, result, now)
                 continue
             if ref in self._failing_refs:
                 _LOGGER.info("Departures of %s available again", ref)
                 self._failing_refs.discard(ref)
             state.board = _QuayBoard(now, parse_stop_monitoring(result, now))
-            state.failures = 0
             state.error = None
-            state.polls += 1
-            delay = self.base_interval
-            if self.adaptive and state.polls > _WARMUP_POLLS:
-                delay = poll_delay(
-                    self._first_in(state.board, filters.get(ref, set()), now),
-                    self.base_interval,
+            wanted = filters.get(ref)
+            empty = (
+                first_running(
+                    (
+                        dep
+                        for dep in state.board.departures
+                        if wanted is None or dep["line_id"] in wanted
+                    ),
+                    now,
                 )
-            state.next_due = now + delay * stretch
+                is None
+            )
+            self.collector.record_result(fetch, now, Outcome(ok=True, empty=empty))
 
     def _quay_failed(
-        self, ref: str, state: _QuayState, error: Exception, now: datetime
+        self, fetch: Fetch, state: _QuayState, error: Exception, now: datetime
     ) -> None:
-        """Note a failed poll and when to try the quay again."""
+        """Note a failed poll; the collector says when to try again."""
+        ref = fetch.ref
         if not isinstance(error, PrimError):
             _LOGGER.error("Unexpected error polling %s", ref, exc_info=error)
         state.error = _describe(error)
         if isinstance(error, PrimRateLimitError):
             # The family is blocked for as long as PRIM asked; the quay
             # waits for it, and costs nothing meanwhile.
-            state.next_due = self.client.quota.blocked_until(error.api) or (
-                now + self.base_interval
+            outcome = Outcome(
+                ok=False,
+                error="rate_limited",
+                retry_at=self.client.quota.blocked_until(error.api),
             )
+        elif isinstance(error, PrimNotFoundError):
+            outcome = Outcome(ok=False, error="not_found")
         else:
-            state.failures += 1
-            backoff = min(
-                _QUAY_BACKOFF * 2 ** min(state.failures - 1, 10), _QUAY_BACKOFF_MAX
-            )
-            state.next_due = now + backoff * random.uniform(0.9, 1.1)
+            outcome = Outcome(ok=False, error="other")
+        self.collector.record_result(fetch, now, outcome)
         if ref not in self._failing_refs:
             _LOGGER.warning("Departures of %s unavailable: %s", ref, state.error)
             self._failing_refs.add(ref)
 
     @staticmethod
     def _first_in(
-        board: _QuayBoard, lines: set[str], now: datetime
+        board: _QuayBoard,
+        lines: set[str],
+        now: datetime,
+        reach: timedelta = timedelta(),
     ) -> timedelta | None:
-        """Return the time to the first departure of a quay that runs."""
-        first = first_running(
-            (dep for dep in board.departures if not lines or dep["line_id"] in lines),
-            now,
-        )
+        """Return the time to the first departure of a quay one can take."""
+
+        def reachable(dep: dict[str, Any]) -> bool:
+            if lines and dep["line_id"] not in lines:
+                return False
+            when = parse_datetime(dep["expected"])
+            return reach <= timedelta() or when is None or when >= now + reach
+
+        first = first_running((dep for dep in board.departures if reachable(dep)), now)
         when = parse_datetime(first["expected"]) if first else None
         return max(when - now, timedelta()) if when else None
 
@@ -783,6 +985,9 @@ class DeparturesCoordinator(DataUpdateCoordinator[dict[str, StopData]]):
                 merged.append(
                     {
                         **dep,
+                        # When its quay was polled: a departure from a poll of
+                        # 12 min ago says so.
+                        "observed_at": board.fetched.isoformat(),
                         "leave_at": leave_at(expected, walk.seconds, margin).isoformat()
                         if walk is not None and expected is not None
                         else None,
@@ -874,7 +1079,24 @@ class DeparturesCoordinator(DataUpdateCoordinator[dict[str, StopData]]):
         messages, message_errors = self._stop_messages(stop, line_ids, now)
         stop_errors.extend(message_errors)
         walk = self._walk_summary(stop, walks)
-        polling = stop.subentry_id not in self.polling_off
+        decision = self.collector.decisions.get(stop.subentry_id)
+        # Not polled: switched off, asleep (nobody around) or held back by
+        # the quota.
+        polling = stop.subentry_id not in self.polling_off and (
+            decision is None or decision.interest is not Interest.SUSPENDED
+        )
+        interval, next_poll = self.collector.stop_interval(
+            stop.subentry_id,
+            self._first_useful_cache or self._first_useful(self.stops(), now),
+            now,
+        )
+        quays = self.collector.quays()
+        shown = [
+            ref
+            for ref in stop.monitoring_refs
+            if self._usable_board(ref, now) is not None
+        ]
+        data_age = now - last_update if last_update else None
         lines = sorted(
             (
                 {
@@ -888,11 +1110,6 @@ class DeparturesCoordinator(DataUpdateCoordinator[dict[str, StopData]]):
             ),
             key=lambda line: str(line["line_label"]),
         )
-        dues = [
-            due
-            for ref in stop.monitoring_refs
-            if (due := self.next_due(ref)) is not None
-        ]
         return StopData(
             departures=departures,
             messages=messages,
@@ -900,13 +1117,30 @@ class DeparturesCoordinator(DataUpdateCoordinator[dict[str, StopData]]):
             last_update=last_update,
             errors=stop_errors,
             traffic_status=traffic_status(messages),
-            next_poll=min(dues, default=None) if self.polling and polling else None,
+            next_poll=next_poll if self.polling and polling else None,
             polling=polling,
             walk=walk,
             reachable=next_reachable(departures, now, stop.walk.alert_lines)
             if walk is not None
             else None,
             messages_failed=bool(message_errors),
+            interest=decision.interest.value if decision else Interest.HOT.value,
+            interest_reason=decision.reason.value if decision else Reason.DEFAULT.value,
+            poll_interval=round(interval.total_seconds()) if interval else None,
+            freshness=freshness(
+                has_board=bool(shown),
+                failing=any(
+                    (state := self._quays.get(ref)) is not None and state.error
+                    for ref in shown
+                ),
+                restored=any(
+                    (quay := quays.get(ref)) is not None and quay.restored
+                    for ref in shown
+                ),
+                data_age=data_age,
+                interval=interval,
+            ),
+            data_age=max(round(data_age.total_seconds()), 0) if data_age else None,
         )
 
     def _stop_messages(
@@ -1023,12 +1257,34 @@ class MessagesCoordinator(DataUpdateCoordinator[MessagesState]):
             name=f"{DOMAIN} messages",
             update_interval=self.interval,
         )
+        self.base_interval = self.interval
         self.client = client
         self.feed = feed
         self._lines = lines
         self._by_line: dict[str, list[dict[str, Any]]] = {}
         self._attempt: dict[str, datetime] = {}
         self._errors: dict[str, str] = {}
+
+    def set_factor(self, factor: float | None) -> None:
+        """Follow the collection level: slower when the stops are cold.
+
+        None: no stop is polled, the messages are not refreshed (the last
+        ones stay) until one is again.
+        """
+        interval = None if factor is None else self.base_interval * factor
+        if interval == self.update_interval:
+            return
+        was_off = self.update_interval is None
+        self.update_interval = interval
+        self.feed.set_interval(self.config_entry.entry_id, interval)
+        if interval is not None:
+            self.interval = interval
+            if was_off:
+                self.config_entry.async_create_background_task(
+                    self.hass,
+                    self.async_request_refresh(),
+                    f"{DOMAIN} messages resume",
+                )
 
     async def _async_update_data(self) -> MessagesState:
         """Read the shared feed; fall back on Navitia when it is long gone.

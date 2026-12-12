@@ -54,7 +54,8 @@ class _Member:
     """An entry sharing the feed."""
 
     client: PrimClient
-    interval: timedelta
+    # None: the entry has no stop polled, it does not ask for the feed.
+    interval: timedelta | None
     refused_until: datetime | None = None
 
 
@@ -75,6 +76,12 @@ class DisruptionFeed:
     def register(self, entry_id: str, client: PrimClient, interval: timedelta) -> None:
         """Share the feed with an entry, polled at its message interval."""
         self._members[entry_id] = _Member(client, interval)
+
+    def set_interval(self, entry_id: str, interval: timedelta | None) -> None:
+        """Follow the message interval of an entry (smart collection)."""
+        member = self._members.get(entry_id)
+        if member is not None:
+            member.interval = interval
 
     def unregister(self, entry_id: str) -> bool:
         """Stop sharing with an entry; return True when none is left."""
@@ -101,9 +108,14 @@ class DisruptionFeed:
 
     def interval(self, now: datetime) -> timedelta:
         """Return how often the feed is downloaded now."""
-        if not self._members:
+        intervals = [
+            member.interval
+            for member in self._members.values()
+            if member.interval is not None
+        ]
+        if not intervals:
             return BULK_MAX_AGE
-        interval = min(member.interval for member in self._members.values())
+        interval = min(intervals)
         usable = self._usable(now)
         snap = usable[0].client.quota.snapshot(_API) if usable else None
         if (

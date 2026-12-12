@@ -108,7 +108,11 @@ workflow waits for the required checks of that commit (and refuses a tag off
 | `parser.py` | SIRI Lite, Navitia and `disruptions_bulk` parsing. No Home Assistant import. Every field is read through `_text` / `_dicts` / `_get`; a malformed visit or message is skipped. |
 | `board.py` | Pure board helpers (gone, running, next departure, `next_status`, `traffic_status`). No Home Assistant import; shared by the coordinator, the sensors and the fuzz harness. |
 | `feed.py` | `DisruptionFeed`, one per Home Assistant instance (`hass.data[DATA_FEED]`): single-flight download of `disruptions_bulk` at the shortest message interval, decoded in the executor. |
-| `coordinator.py` | Two per entry. `DeparturesCoordinator` polls the quays that are due (4 at a time; every quay on `async_refresh` / `update_entity`), adaptive delay per quay from its next departure, stretched by the quota; recomputes the board every minute from the cache without a request; fetches line reference data (missing lines at once, all lines daily). `MessagesCoordinator` reads the feed, and falls back to Navitia per line only when `fallback_needed`. Builds a `StopData` per stop subentry. |
+| `collector.py` | Smart collection, pure (no Home Assistant import, loadable by path): `decide_interest` gives each stop a level (hot, warm, cold, suspended, manual) from its `StopSignals`; `Collector` keeps one `QuayState` per quay, plans each wake-up (due quays, at most `MAX_FETCH_PER_WAKE` = 4, urgent explicit requests first), the interval per quay (mode profile, adaptive stretch, ±10 % random jitter, `MAX_PLANNED_AGE` ceiling), the quota degradation (5 steps), daily `Counters`, and `dump`/`load` of the boards (never raises). |
+| `habits.py` | `HabitModel`, pure: 7×96 quarter-hour buckets, one record per bucket and day, half-life 28 days, eligible after 3 distinct days; stores indexes, weights and day ordinals only. |
+| `demand.py` | `DemandTracker`, one per entry (`runtime_data.demand`): demand entities, presence zones (unknown while no person is tracked), automations reading a stop (cached 10 min, reset on `automation_reloaded`), `watch`, habit learning and its Store (`idf_mobilite.<entry>.habits`), the `collector_migration_<entry>` repair for passive entries. |
+| `repairs.py` | Fix flow of `collector_migration`: mode and presence zone, then `pref_disable_polling=False`. |
+| `coordinator.py` | Two per entry. `DeparturesCoordinator` runs the collector plan (signals from `demand`, poll, `reschedule`, `update_interval` = next wake-up), restores boards younger than 30 min from `idf_mobilite.<entry>.collector` at start-up; `async_request_stops` polls the quays of the stops asked (every quay of the entry in passive mode), 20 s cooldown per quay; recomputes the board every minute from the cache without a request; fetches line reference data (missing lines at once, all lines daily). `MessagesCoordinator` reads the feed, and falls back to Navitia per line only when `fallback_needed`. Builds a `StopData` per stop subentry. |
 | `issues.py` | `QuotaIssues`: repair issues `quota_low` and `quota_exhausted` per API, from the quota tracker. |
 | `entity.py` | Base entity; one `SERVICE` device per stop subentry, and the "PRIM API" device of the quota sensors. |
 | `sensor.py` / `binary_sensor.py` | `next_departure` (the cards' entity), `minutes_until_next`, `next_delay`, `next_status`, `traffic_status`, `traffic_messages`, `last_update` (diagnostic), `disruption`; `quota_*` per API (Navitia and bulk disabled by default). |
@@ -116,7 +120,9 @@ workflow waits for the required checks of that commit (and refuses a tag off
 | `diagnostics.py` | Entry, stops, data, polling, feed and quota; key and coordinates redacted. |
 
 `entry.runtime_data` is an `IdfMobiliteRuntime` (`departures`, `messages`,
-`quota`, `feed`).
+`quota`, `feed`, `demand`). Entry version 1.2: the migration from 1.1 adds
+`collection_mode` balanced, `learning` on and an empty `default_presence_zone`,
+so a migrated entry polls exactly as before.
 
 ## Invariants worth knowing
 
@@ -141,6 +147,16 @@ workflow waits for the required checks of that commit (and refuses a tag off
   polled on a timer; `homeassistant.update_entity` polls every quay of the
   entry (stop entities) or the messages (`traffic_messages`, `disruption`).
   The minute tick only recomputes from the cache.
+- **Smart collection never costs more than lot 1 by surprise.** A stop with no
+  signal configured polls as before (balanced, responsive). Never more than 4
+  polls per wake-up; the first plan after a start polls at most 4 quays and
+  staggers the rest over 30 s; an overdue quay is never pushed later. Passive
+  mode (`pref_disable_polling`) is level `manual`: nothing on a timer,
+  `update_entity` polls every quay of the entry. The cards make no call: no
+  dashboard-view signal (websocket) exists, on purpose.
+- **Habits and presence stay local.** Diagnostics carry booleans and a habit
+  summary, never a person, a zone count or the histogram; nothing is logged
+  about who is where.
 - **Messages are secondary.** `general-message` is no longer polled: one
   `disruptions_bulk` download serves every entry, stop and key. A feed failure
   (auth included) keeps the last messages, adds `disruptions_bulk: <error>` to

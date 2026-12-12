@@ -103,7 +103,8 @@ async def test_switch_state_survives_reload(
     assert hass.states.get(SWITCH).state == STATE_OFF
     assert _polls(servers, QUAY_A) == 0
     assert _polls(servers, QUAY_B) == 0
-    assert _polls(servers, OTHER) == 1
+    # The stop still on shows its board from the store at once.
+    assert _polls(servers, OTHER) == 0
     assert hass.states.get(NEXT).attributes["polling"] is False
 
     # Removing the entry forgets the stored switches.

@@ -72,6 +72,8 @@ def _departure_data(dep: Mapping[str, Any]) -> dict[str, Any]:
         "platform": dep.get("platform"),
         "aimed": dep.get("aimed"),
         "expected": dep.get("expected"),
+        # When the quay was polled: how old the news is.
+        "observed_at": dep.get("observed_at"),
     }
 
 
@@ -122,18 +124,22 @@ class EventDetector:
         *,
         messages_failed: bool = False,
         leave: Mapping[str, Any] | None = None,
+        leaves: Iterable[Mapping[str, Any]] = (),
     ) -> list[Event]:
         """Return the events since the last evaluation.
 
         messages_failed: the messages could not be refreshed, so a message
         that went missing may still run; it does not end a disruption.
-        leave: the departure to walk to, with leave_in and warn_before.
+        leave, leaves: the departures one can walk to, each with leave_in
+        and warn_before. Every one gets its own leave_soon and
+        time_to_leave: an alert filtered on a line must fire even when
+        another line leaves first.
         """
         events: list[Event] = []
         self._compare_messages(messages, events, messages_failed=messages_failed)
         self._compare_departures(departures, now, events)
-        if leave is not None:
-            self._check_leave(leave, now, events)
+        for target in [*leaves, *([leave] if leave is not None else [])]:
+            self._check_leave(target, now, events)
         self._forget(now)
         first = not self._ready
         self._ready = True

@@ -34,7 +34,40 @@ refresh:
       selector:
         config_entry:
           integration: idf_mobilite
+    device_id:
+      selector:
+        device:
+          multiple: true
+          filter:
+            - integration: idf_mobilite
     include_messages:
       default: false
       selector:
         boolean:
+
+watch:
+  fields:
+    device_id:
+      required: true
+      selector:
+        device:
+          multiple: true
+          filter:
+            - integration: idf_mobilite
+    minutes:
+      default: 30
+      selector:
+        number:
+          min: 0
+          max: 240
+          unit_of_measurement: min
+          mode: box
+
+reset_learning:
+  fields:
+    device_id:
+      selector:
+        device:
+          multiple: true
+          filter:
+            - integration: idf_mobilite

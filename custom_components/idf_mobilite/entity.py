@@ -69,6 +69,17 @@ class IdfMobiliteEntity(CoordinatorEntity[DeparturesCoordinator]):
             configuration_url=PRIM_PORTAL_URL,
         )
 
+    async def async_update(self) -> None:
+        """Poll this stop when the user (or an automation) asks for it.
+
+        homeassistant.update_entity lands here: only this stop's quays are
+        polled, and it gets hot for a while. With polling disabled in the
+        system options every quay of the entry is polled, as before.
+        """
+        if not self.enabled:
+            return
+        await self.coordinator.async_request_stops({self._subentry.subentry_id})
+
     @property
     def stop_data(self) -> StopData | None:
         """Return the data of this entity's stop."""

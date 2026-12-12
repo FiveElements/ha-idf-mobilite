@@ -1,6 +1,9 @@
 {
   "domain": "idf_mobilite",
   "name": "Île-de-France Mobilités (PRIM)",
+  "after_dependencies": [
+    "automation"
+  ],
   "codeowners": [
     "@jmorille"
   ],

@@ -41,17 +41,24 @@ from homeassistant.util import dt as dt_util
 
 from .api import OpenDataClient, PrimAuthError, PrimClient, PrimError
 from .const import (
+    COLLECTION_MODES,
     CONF_ADAPTIVE_POLLING,
     CONF_ALERT_LINES,
+    CONF_COLLECTION,
+    CONF_COLLECTION_MODE,
     CONF_COMMUNE,
+    CONF_DEFAULT_PRESENCE_ZONE,
     CONF_DELAY_THRESHOLD,
+    CONF_DEMAND_ENTITIES,
     CONF_DETOUR,
+    CONF_LEARNING,
     CONF_LINES,
     CONF_MARGIN,
     CONF_MAX_DEPARTURES,
     CONF_MESSAGE_INTERVAL,
     CONF_MONITORING_REFS,
     CONF_ORIGIN,
+    CONF_PRESENCE_ZONE,
     CONF_QUAY_COORDS,
     CONF_SCAN_INTERVAL,
     CONF_STOP_LINES,
@@ -63,15 +70,19 @@ from .const import (
     CONF_WALK_SPEED,
     CONF_WARN_BEFORE,
     DEFAULT_ADAPTIVE_POLLING,
+    DEFAULT_COLLECTION_MODE,
     DEFAULT_DELAY_THRESHOLD,
     DEFAULT_DETOUR,
+    DEFAULT_LEARNING,
     DEFAULT_MARGIN,
     DEFAULT_MAX_DEPARTURES,
     DEFAULT_MESSAGE_INTERVAL,
     DEFAULT_ORIGIN,
+    DEFAULT_PRESENCE_ZONE,
     DEFAULT_SCAN_INTERVAL,
     DEFAULT_WALK_SPEED,
     DEFAULT_WARN_BEFORE,
+    DEMAND_DOMAINS,
     DOMAIN,
     MIN_MESSAGE_INTERVAL,
     MIN_SCAN_INTERVAL,
@@ -168,6 +179,8 @@ class IdfMobiliteConfigFlow(ConfigFlow, domain=DOMAIN):
     """Add the integration with a PRIM API key."""
 
     VERSION = 1
+    # 1.2: smart collection options (async_migrate_entry).
+    MINOR_VERSION = 2
 
     def _key_used_elsewhere(self, api_key: str, entry: ConfigEntry) -> bool:
         """Return True when another entry already holds this key.
@@ -201,7 +214,13 @@ class IdfMobiliteConfigFlow(ConfigFlow, domain=DOMAIN):
             errors = await _validate_api_key(self.hass, api_key)
             if not errors:
                 return self.async_create_entry(
-                    title="Île-de-France Mobilités", data={CONF_API_KEY: api_key}
+                    title="Île-de-France Mobilités",
+                    data={CONF_API_KEY: api_key},
+                    options={
+                        CONF_COLLECTION_MODE: DEFAULT_COLLECTION_MODE,
+                        CONF_LEARNING: DEFAULT_LEARNING,
+                        CONF_DEFAULT_PRESENCE_ZONE: DEFAULT_PRESENCE_ZONE,
+                    },
                 )
         return self.async_show_form(
             step_id="user",
@@ -283,9 +302,19 @@ class IdfMobiliteOptionsFlow(OptionsFlow):
                     CONF_DELAY_THRESHOLD: int(
                         user_input.get(CONF_DELAY_THRESHOLD, DEFAULT_DELAY_THRESHOLD)
                     ),
+                    CONF_COLLECTION_MODE: str(
+                        user_input.get(CONF_COLLECTION_MODE, DEFAULT_COLLECTION_MODE)
+                    ),
+                    CONF_LEARNING: bool(
+                        user_input.get(CONF_LEARNING, DEFAULT_LEARNING)
+                    ),
+                    CONF_DEFAULT_PRESENCE_ZONE: str(
+                        user_input.get(CONF_DEFAULT_PRESENCE_ZONE) or ""
+                    ),
                 }
             )
         options = self.config_entry.options
+        zone = options.get(CONF_DEFAULT_PRESENCE_ZONE, "")
         schema = probatio.Schema(
             {
                 probatio.Required(
@@ -324,6 +353,24 @@ class IdfMobiliteOptionsFlow(OptionsFlow):
                     CONF_DELAY_THRESHOLD,
                     default=options.get(CONF_DELAY_THRESHOLD, DEFAULT_DELAY_THRESHOLD),
                 ): _number(1, 30, 1, "min"),
+                probatio.Required(
+                    CONF_COLLECTION_MODE,
+                    default=options.get(CONF_COLLECTION_MODE, DEFAULT_COLLECTION_MODE),
+                ): SelectSelector(
+                    SelectSelectorConfig(
+                        options=list(COLLECTION_MODES),
+                        translation_key="collection_mode",
+                        mode=SelectSelectorMode.LIST,
+                    )
+                ),
+                probatio.Required(
+                    CONF_LEARNING,
+                    default=options.get(CONF_LEARNING, DEFAULT_LEARNING),
+                ): BooleanSelector(),
+                probatio.Optional(
+                    CONF_DEFAULT_PRESENCE_ZONE,
+                    description={"suggested_value": zone or None},
+                ): EntitySelector(EntitySelectorConfig(domain="zone")),
             }
         )
         return self.async_show_form(step_id="init", data_schema=schema)
@@ -447,6 +494,64 @@ def _walk_data(
     if walk[CONF_WALK_MINUTES]:
         data[CONF_WALK_MINUTES] = int(walk[CONF_WALK_MINUTES])
     return data, errors
+
+
+def _collection_defaults(
+    data: Mapping[str, Any] | None, presence_zone: str | None
+) -> dict[str, Any]:
+    """Return the collection settings of a subentry, defaults for what is missing."""
+    section = dict(data or {})
+    zone = section.get(CONF_PRESENCE_ZONE, presence_zone)
+    return {
+        CONF_DEMAND_ENTITIES: [str(e) for e in section.get(CONF_DEMAND_ENTITIES) or []],
+        CONF_PRESENCE_ZONE: zone or None,
+    }
+
+
+def _collection_section(defaults: dict[str, Any]) -> section:
+    """Return the collapsed smart collection section of the stop forms."""
+    return section(
+        probatio.Schema(
+            {
+                probatio.Optional(
+                    CONF_DEMAND_ENTITIES, default=defaults[CONF_DEMAND_ENTITIES]
+                ): EntitySelector(
+                    EntitySelectorConfig(domain=list(DEMAND_DOMAINS), multiple=True)
+                ),
+                probatio.Optional(
+                    CONF_PRESENCE_ZONE,
+                    description={"suggested_value": defaults[CONF_PRESENCE_ZONE]},
+                ): EntitySelector(EntitySelectorConfig(domain="zone")),
+            }
+        ),
+        {"collapsed": True},
+    )
+
+
+def _collection_data(user_input: Mapping[str, Any] | None) -> dict[str, Any]:
+    """Return the collection settings to store."""
+    section_input = dict(user_input or {})
+    zone = section_input.get(CONF_PRESENCE_ZONE)
+    return {
+        CONF_DEMAND_ENTITIES: [
+            str(entity_id)
+            for entity_id in section_input.get(CONF_DEMAND_ENTITIES) or []
+        ],
+        CONF_PRESENCE_ZONE: str(zone) if zone else None,
+    }
+
+
+def _presence_default(entry: ConfigEntry, walk: Mapping[str, Any] | None) -> str | None:
+    """Return the presence zone a new stop gets.
+
+    The walk's origin, else the entry's default zone (none for an entry
+    migrated from before 1.2).
+    """
+    walk_data = dict(walk or {})
+    if walk_data.get(CONF_WALK_ENABLED, True) and walk_data.get(CONF_ORIGIN):
+        return str(walk_data[CONF_ORIGIN])
+    zone = entry.options.get(CONF_DEFAULT_PRESENCE_ZONE, "")
+    return str(zone) if zone else None
 
 
 async def _async_quay_coords(
@@ -739,6 +844,7 @@ class StopSubentryFlow(ConfigSubentryFlow):
                         if ref in refs
                     },
                     CONF_WALK: walk,
+                    CONF_COLLECTION: _collection_data(user_input.get(CONF_COLLECTION)),
                 },
             )
 
@@ -764,6 +870,12 @@ class StopSubentryFlow(ConfigSubentryFlow):
         )
         schema[probatio.Required(CONF_WALK, default={})] = _walk_section(
             _walk_defaults(walk or (user_input or {}).get(CONF_WALK)), line_options
+        )
+        schema[probatio.Required(CONF_COLLECTION, default={})] = _collection_section(
+            _collection_defaults(
+                (user_input or {}).get(CONF_COLLECTION),
+                _presence_default(self._get_entry(), {CONF_ORIGIN: DEFAULT_ORIGIN}),
+            )
         )
         return self.async_show_form(
             step_id="configure",
@@ -802,6 +914,9 @@ class StopSubentryFlow(ConfigSubentryFlow):
                         CONF_MAX_DEPARTURES: int(user_input[CONF_MAX_DEPARTURES]),
                         CONF_QUAY_COORDS: coords,
                         CONF_WALK: walk,
+                        CONF_COLLECTION: _collection_data(
+                            user_input.get(CONF_COLLECTION)
+                        ),
                     },
                 )
 
@@ -831,6 +946,15 @@ class StopSubentryFlow(ConfigSubentryFlow):
         schema[probatio.Required(CONF_WALK, default={})] = _walk_section(
             _walk_defaults((user_input or {}).get(CONF_WALK) or data.get(CONF_WALK)),
             line_options,
+        )
+        stored = data.get(CONF_COLLECTION)
+        schema[probatio.Required(CONF_COLLECTION, default={})] = _collection_section(
+            _collection_defaults(
+                (user_input or {}).get(CONF_COLLECTION) or stored,
+                None
+                if isinstance(stored, dict)
+                else _presence_default(self._get_entry(), {}),
+            )
         )
         return self.async_show_form(
             step_id="reconfigure", data_schema=probatio.Schema(schema), errors=errors

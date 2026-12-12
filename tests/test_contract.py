@@ -147,6 +147,24 @@ async def test_attributes_match_schema(
     ] == "stop"
 
 
+async def test_smart_collection_keys(
+    hass: HomeAssistant, servers: FakeServers, entry: MockConfigEntry
+) -> None:
+    """Keys added by smart collection: present, described, not required."""
+    attrs = await _attributes(hass, servers, entry)
+    added = {"interest", "interest_reason", "poll_interval", "freshness", "data_age"}
+    assert set(attrs) >= added
+    assert added <= set(SCHEMA["properties"])
+    assert not added & set(SCHEMA["required"])
+    assert attrs["interest"] == "hot"
+    assert attrs["interest_reason"] == "default"
+    assert attrs["freshness"] == "fresh"
+    assert attrs["data_age"] == 0
+    assert attrs["poll_interval"] == 60
+    assert all(dep["observed_at"] for dep in attrs["departures"])
+    assert "observed_at" not in SCHEMA["$defs"]["departure"]["required"]
+
+
 async def test_v01_keys_never_removed(
     hass: HomeAssistant, servers: FakeServers, entry: MockConfigEntry
 ) -> None:

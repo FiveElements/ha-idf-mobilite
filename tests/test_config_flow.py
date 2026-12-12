@@ -116,8 +116,9 @@ async def test_reauth(
     assert result["reason"] == "reauth_successful"
     assert loaded.data[CONF_API_KEY] == "new-key"
     await hass.async_block_till_done()
-    # One validation call, then one reload: one poll of each of the 2 quays.
-    assert len(servers.calls_to("stop-monitoring")) == 3
+    # One validation call, then one reload: the boards come back from the
+    # store, no quay is polled again at once.
+    assert len(servers.calls_to("stop-monitoring")) == 1
 
 
 async def test_reauth_after_failed_setup_reloads(
@@ -179,8 +180,9 @@ async def test_reconfigure(
     assert result["reason"] == "reconfigure_successful"
     assert loaded.data[CONF_API_KEY] == "rotated"
     await hass.async_block_till_done()
-    # Reloaded once, not twice: validation plus one poll per quay.
-    assert len(servers.calls_to("stop-monitoring")) == 3
+    # Reloaded once, not twice: validation, the boards restored from the
+    # store (a second reload would have polled them).
+    assert len(servers.calls_to("stop-monitoring")) == 1
     assert loaded.state is ConfigEntryState.LOADED
     # Stops survive a key change.
     assert len(loaded.subentries) == 1
@@ -196,7 +198,8 @@ async def test_reconfigure_same_key_reloads_once(
     )
     assert result["reason"] == "reconfigure_successful"
     await hass.async_block_till_done()
-    assert len(servers.calls_to("stop-monitoring")) == 3
+    assert len(servers.calls_to("stop-monitoring")) == 1
+    assert loaded.state is ConfigEntryState.LOADED
 
 
 async def test_options(
@@ -219,10 +222,15 @@ async def test_options(
         CONF_MESSAGE_INTERVAL: 600,
         CONF_ADAPTIVE_POLLING: False,
         CONF_DELAY_THRESHOLD: 7,
+        "collection_mode": "balanced",
+        "learning": True,
+        "default_presence_zone": "",
     }
     assert loaded.runtime_data.departures.delay_threshold == 7
     departures = loaded.runtime_data.departures
-    assert departures.update_interval.total_seconds() == 120
+    # The scan interval is the hot interval of the collector.
+    assert departures.collector.profile.hot.total_seconds() == 120
+    assert departures.update_interval.total_seconds() <= 120
     assert departures.adaptive is False
     assert loaded.runtime_data.messages.update_interval.total_seconds() == 600
 

@@ -44,6 +44,7 @@ de tous les arrêts et l'info trafic de tout le réseau tient en une seule requ�
 | `binary_sensor.<arrêt>_il_est_temps_de_partir` | `on` à partir de « Avertissement » minutes avant l'heure de départ | `leave_at`, `leave_in`, `line`, `destination` |
 | `event.<arrêt>_evenements` | événements de l'arrêt (voir [Événements](https://fiveelements.github.io/ha-idf-mobilite/entites/#evenements)) | `event_type` et données |
 | `switch.<arrêt>_interrogation` (configuration) | `off` : l'arrêt n'est plus interrogé | |
+| `sensor.<arrêt>_niveau_de_collecte` (diagnostic) | `hot`, `warm`, `cold`, `suspended`, `manual` | `reason`, `interval`, `next_poll`, `freshness` |
 
 - **Trajet à pied** : distance et temps de marche depuis la maison (ou une
   autre zone), prochain départ atteignable, heure de départ conseillée,
@@ -52,8 +53,9 @@ de tous les arrêts et l'info trafic de tout le réseau tient en une seule requ�
 - **Événements** par arrêt : début et fin de perturbation, départ supprimé ou
   retardé, départ bientôt / il est temps de partir ; **interrupteur
   d'interrogation** par arrêt (économiser le quota la nuit).
-- **Actions** `idf_mobilite.get_departures` (depuis le cache, sans requête) et
-  `idf_mobilite.refresh` (bornée) ; deux **blueprints** d'alerte (départ à
+- **Actions** `idf_mobilite.get_departures` (depuis le cache, sans requête),
+  `idf_mobilite.refresh` (bornée, par arrêt ou pour tout), `idf_mobilite.watch`
+  et `idf_mobilite.reset_learning` ; deux **blueprints** d'alerte (départ à
   pied, perturbation avant le trajet).
 - **Départs fusionnés** sur plusieurs quais, triés, dédoublonnés, enrichis du nom
   officiel, du mode et des **couleurs de ligne** (référentiel IDFM, cache 24 h).
@@ -65,6 +67,12 @@ de tous les arrêts et l'info trafic de tout le réseau tient en une seule requ�
   par ligne et à débit limité, seulement si ce flux manque depuis plus de 30 min.
   Les perturbations qui ne visent qu'un autre arrêt sont écartées, et une panne
   d'équipement n'est jamais comptée comme perturbation.
+- **Collecte intelligente** : chaque arrêt est relevé souvent quand il sert
+  (planning ou interrupteur de trajet, présence dans une zone, habitudes
+  apprises localement, action `idf_mobilite.watch`, demande explicite) et
+  rarement sinon, en mode économe, équilibré ou réactif ; un arrêt sans signal
+  configuré est relevé comme avant. Compteurs de requêtes du jour et de
+  requêtes économisées ; tableaux réaffichés au redémarrage sans requête.
 - **Interrogation adaptative** : un quai dont le prochain départ est lointain est
   relevé moins souvent ; minutes et prochain départ sont recalculés chaque
   minute sans requête. L'interrogation automatique peut être coupée et pilotée

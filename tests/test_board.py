@@ -111,5 +111,13 @@ def test_traffic_status() -> None:
     assert traffic_status([info]) == "info"
     assert traffic_status([info, warn]) == "warn"
     assert traffic_status([warn, stop]) == "stop"
+    # A lift out of order is NO_SERVICE with the severity information.
+    lift = {"severity": "information", "effect": "NO_SERVICE", "category": "equipment"}
+    assert traffic_status([lift]) == "info"
+    assert traffic_status([lift, warn]) == "warn"
+    assert (
+        traffic_status([{"severity": "information", "category": "interrupted"}])
+        == "stop"
+    )
     assert worst_traffic_status(["ok", "warn", "info"]) == "warn"
     assert worst_traffic_status([]) == "ok"

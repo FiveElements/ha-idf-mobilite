@@ -20,11 +20,20 @@ from homeassistant.helpers import config_validation as cv, device_registry as dr
 from homeassistant.util import dt as dt_util
 
 from .board import is_running, minutes_until
-from .const import CONTRACT_VERSION, DOMAIN, REFRESH_COOLDOWN_SECONDS
+from .const import (
+    CONTRACT_VERSION,
+    DEFAULT_WATCH_MINUTES,
+    DOMAIN,
+    REFRESH_COOLDOWN_SECONDS,
+    WATCH_MAX_MINUTES,
+)
 from .coordinator import IdfMobiliteConfigEntry
 
 SERVICE_GET_DEPARTURES = "get_departures"
 SERVICE_REFRESH = "refresh"
+SERVICE_WATCH = "watch"
+SERVICE_RESET_LEARNING = "reset_learning"
+ATTR_MINUTES = "minutes"
 
 ATTR_DEVICE_ID = "device_id"
 ATTR_LINES = "lines"
@@ -53,7 +62,21 @@ GET_DEPARTURES_SCHEMA = probatio.Schema(
 REFRESH_SCHEMA = probatio.Schema(
     {
         probatio.Optional(ATTR_CONFIG_ENTRY_ID): cv.string,
+        probatio.Optional(ATTR_DEVICE_ID): probatio.All(cv.ensure_list, [cv.string]),
         probatio.Optional(ATTR_INCLUDE_MESSAGES, default=False): cv.boolean,
+    }
+)
+WATCH_SCHEMA = probatio.Schema(
+    {
+        probatio.Required(ATTR_DEVICE_ID): probatio.All(cv.ensure_list, [cv.string]),
+        probatio.Optional(ATTR_MINUTES, default=DEFAULT_WATCH_MINUTES): probatio.All(
+            probatio.Coerce(int), probatio.Range(min=0, max=WATCH_MAX_MINUTES)
+        ),
+    }
+)
+RESET_LEARNING_SCHEMA = probatio.Schema(
+    {
+        probatio.Optional(ATTR_DEVICE_ID): probatio.All(cv.ensure_list, [cv.string]),
     }
 )
 
@@ -68,6 +91,20 @@ def async_setup_services(hass: HomeAssistant) -> None:
     async def refresh(call: ServiceCall) -> None:
         await _async_refresh(hass, call)
 
+    async def watch(call: ServiceCall) -> None:
+        for entry, subentry_ids in _stops_by_entry(hass, call.data[ATTR_DEVICE_ID]):
+            await entry.runtime_data.demand.async_watch(
+                subentry_ids, call.data[ATTR_MINUTES]
+            )
+
+    async def reset_learning(call: ServiceCall) -> None:
+        if devices := call.data.get(ATTR_DEVICE_ID):
+            for entry, subentry_ids in _stops_by_entry(hass, devices):
+                await entry.runtime_data.demand.async_reset(subentry_ids)
+            return
+        for entry in hass.config_entries.async_loaded_entries(DOMAIN):
+            await entry.runtime_data.demand.async_reset(None)
+
     hass.services.async_register(
         DOMAIN,
         SERVICE_GET_DEPARTURES,
@@ -77,6 +114,13 @@ def async_setup_services(hass: HomeAssistant) -> None:
     )
     hass.services.async_register(
         DOMAIN, SERVICE_REFRESH, refresh, schema=REFRESH_SCHEMA
+    )
+    hass.services.async_register(DOMAIN, SERVICE_WATCH, watch, schema=WATCH_SCHEMA)
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_RESET_LEARNING,
+        reset_learning,
+        schema=RESET_LEARNING_SCHEMA,
     )
 
 
@@ -150,7 +194,7 @@ def _get_departures(hass: HomeAssistant, call: ServiceCall) -> ServiceResponse:
                 "last_update": data.last_update.isoformat()
                 if data and data.last_update
                 else None,
-                "polling": data.polling if data else True,
+                "polling": coordinator.published_polling(data),
                 "traffic_status": data.traffic_status if data else None,
                 "walk": dict(data.walk) if data and data.walk else None,
                 "departures": departures[: call.data[ATTR_LIMIT]],
@@ -165,17 +209,49 @@ def _stop_of_device(
     """Return the subentry and entry of a stop device, None for any other."""
     if device is None:
         return None, None
-    for domain, identifier in device.identifiers:
-        if domain != DOMAIN:
-            continue
-        for entry_id, subentries in device.config_entries_subentries.items():
-            if identifier in subentries:
-                return identifier, entry_id
-    return None, None
+    # A device belongs to a single entry and subentry: config_entry_id and
+    # config_subentry_id replace config_entries_subentries (deprecated,
+    # removed in 2027.10). The API device has no subentry: not a stop.
+    entry_id = device.config_entry_id
+    subentry_id = device.config_subentry_id
+    if entry_id is None or subentry_id is None:
+        return None, None
+    if (DOMAIN, subentry_id) not in device.identifiers:
+        return None, None
+    return subentry_id, entry_id
+
+
+def _stops_by_entry(
+    hass: HomeAssistant, device_ids: list[str]
+) -> list[tuple[IdfMobiliteConfigEntry, set[str]]]:
+    """Return the loaded entries of some stop devices, with their stops."""
+    registry = dr.async_get(hass)
+    grouped: dict[str, set[str]] = {}
+    for device_id in device_ids:
+        subentry_id, entry_id = _stop_of_device(registry.async_get(device_id))
+        if subentry_id is None or entry_id is None:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="device_not_found",
+                translation_placeholders={"device_id": device_id},
+            )
+        grouped.setdefault(entry_id, set()).add(subentry_id)
+    return [(_loaded_entry(hass, eid), ids) for eid, ids in grouped.items()]
 
 
 async def _async_refresh(hass: HomeAssistant, call: ServiceCall) -> None:
-    """Poll now, unless a poll just ran or PRIM asked to wait."""
+    """Poll now, unless a poll just ran or PRIM asked to wait.
+
+    With device_id, only those stops are polled (and get hot for a while);
+    each quay keeps the cooldown of an explicit request.
+    """
+    if devices := call.data.get(ATTR_DEVICE_ID):
+        for entry, subentry_ids in _stops_by_entry(hass, devices):
+            _check_not_blocked(entry)
+            if call.data[ATTR_INCLUDE_MESSAGES]:
+                await entry.runtime_data.messages.async_refresh()
+            await entry.runtime_data.departures.async_request_stops(subentry_ids)
+        return
     if entry_id := call.data.get(ATTR_CONFIG_ENTRY_ID):
         entries = [_loaded_entry(hass, entry_id)]
     else:
@@ -184,15 +260,7 @@ async def _async_refresh(hass: HomeAssistant, call: ServiceCall) -> None:
     cooldown = timedelta(seconds=REFRESH_COOLDOWN_SECONDS)
     for entry in entries:
         runtime = entry.runtime_data
-        until = runtime.quota.blocked_until("stop_monitoring")
-        if until is not None:
-            raise ServiceValidationError(
-                translation_domain=DOMAIN,
-                translation_key="rate_limited",
-                translation_placeholders={
-                    "until": dt_util.as_local(until).strftime("%H:%M:%S")
-                },
-            )
+        _check_not_blocked(entry)
         last = runtime.departures.last_poll
         if last is not None and now - last < cooldown:
             raise ServiceValidationError(
@@ -205,3 +273,16 @@ async def _async_refresh(hass: HomeAssistant, call: ServiceCall) -> None:
         if call.data[ATTR_INCLUDE_MESSAGES]:
             await runtime.messages.async_refresh()
         await runtime.departures.async_refresh()
+
+
+def _check_not_blocked(entry: IdfMobiliteConfigEntry) -> None:
+    """Refuse a refresh while PRIM asked to wait."""
+    until = entry.runtime_data.quota.blocked_until("stop_monitoring")
+    if until is not None:
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="rate_limited",
+            translation_placeholders={
+                "until": dt_util.as_local(until).strftime("%H:%M:%S")
+            },
+        )
