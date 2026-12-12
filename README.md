@@ -38,11 +38,15 @@ PRIM pour tous les arrêts.
 - **Temps réel ou théorique** distingué (`realtime`), **retard** en minutes,
   **voie**, **code mission** des trains, départs **supprimés**.
 - **Messages trafic** SIRI `general-message`, avec repli automatique sur l'API
-  Navitia `line_reports` quand PRIM répond 404.
-- **Tolérant aux pannes** : un quai en erreur n'efface pas les autres, un relevé
-  raté conserve les départs encore à venir, les messages restent jusqu'au relevé
-  suivant réussi.
-- **Clé refusée** → ré-authentification ; **changement de clé** sans perdre les
+  Navitia `line_reports` quand PRIM répond 404. Seules les perturbations de la
+  ligne sont gardées : celles qui ne visent qu'un arrêt (ascenseur d'une gare
+  desservie) sont écartées, et une panne d'équipement n'est jamais comptée
+  comme perturbation.
+- **Tolérant aux pannes** : un quai en erreur garde ses départs encore à venir
+  jusqu'à 30 min après son dernier relevé réussi (l'attribut `errors` dit
+  lequel), les messages restent jusqu'au relevé suivant réussi, et un quota
+  épuisé (429) suspend les relevés 2 min.
+- **Clé refusée** par `stop-monitoring` → ré-authentification ; **changement de clé** sans perdre les
   arrêts ; **diagnostics** avec clé masquée.
 - Les attributs volumineux ne sont **pas enregistrés** par le recorder.
 
