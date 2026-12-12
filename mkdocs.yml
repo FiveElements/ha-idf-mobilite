@@ -65,6 +65,8 @@ nav:
   - Installation: installation.md
   - Configuration: configuration.md
   - Entités et données: entites.md
+  - Actions: actions.md
+  - Blueprints: blueprints.md
   - Exemples: exemples.md
   - Dépannage: depannage.md
   - Architecture: architecture.md

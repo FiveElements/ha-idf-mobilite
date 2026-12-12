@@ -1,0 +1,60 @@
+# Blueprints
+
+Deux blueprints d'automatisation sont livrés dans le dépôt
+(`blueprints/automation/idf_mobilite/`). Ils désignent l'arrêt par son
+**appareil** et s'appuient sur les [événements](entites.md#evenements) de
+l'intégration (type `idf_mobilite_event` sur le bus) : aucun identifiant
+d'entité à recopier, quelle que soit la langue.
+
+## Alerte de départ IDF
+
+[![Importer le blueprint](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/create-link/?redirect=blueprint_import&blueprint_url=https%3A%2F%2Fraw.githubusercontent.com%2FFiveElements%2Fha-idf-mobilite%2Fmain%2Fblueprints%2Fautomation%2Fidf_mobilite%2Falerte_depart.yaml)
+
+Prévient quand il est temps de partir à pied, d'après le temps de marche
+calculé par l'intégration. Le [trajet à pied](configuration.md#trajet-a-pied)
+de l'arrêt doit être activé.
+
+| Entrée | Défaut | Rôle |
+| --- | --- | --- |
+| Arrêt | | Appareil de l'arrêt. |
+| Avance (minutes) | 0 | 0 : à l'heure de départ conseillée (`time_to_leave`). Plus : autant de minutes avant, au plus tôt à l'« Avertissement » de l'arrêt (`leave_soon`, puis attente). |
+| Ligne | toutes | Indice (`T9`, `RER Z`) ou identifiant IDFM. |
+| Destination | toutes | Partie du nom de la destination. |
+| Jours | tous | Jours où l'alerte est active. |
+| Conditions (planning, présence) | aucune | Entités qui doivent être `on` ou `home` : planning, personne, interrupteur virtuel… |
+| Cibles de notification | aucune | Entités `notify` (`notify.send_message`). |
+| Autres actions | aucune | Actions en plus (service `notify.mobile_app_…`, annonce vocale…), avec les variables `title` et `message`. |
+
+Message : « T9 vers Terminus Nord à 08:20 : 8 min à pied, partez maintenant. »
+
+L'événement est émis une fois par passage : un retard du même passage ne
+relance pas l'alerte. Avec une avance non nulle, l'alerte part au plus tôt à
+l'« Avertissement » réglé dans l'arrêt (5 min par défaut) : pour une avance de
+10 min, réglez l'avertissement à 10 min ou plus.
+
+Autre approche, sans blueprint : un déclencheur horaire sur le capteur « Heure
+de départ conseillée » avec un décalage (voir les [exemples](exemples.md#partir-a-pied-a-temps)).
+
+## Alerte perturbation avant trajet
+
+[![Importer le blueprint](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/create-link/?redirect=blueprint_import&blueprint_url=https%3A%2F%2Fraw.githubusercontent.com%2FFiveElements%2Fha-idf-mobilite%2Fmain%2Fblueprints%2Fautomation%2Fidf_mobilite%2Falerte_perturbation.yaml)
+
+Prévient au **début** et à la **fin** d'une perturbation d'une ligne de
+l'arrêt, seulement pendant la plage horaire du trajet.
+
+| Entrée | Défaut | Rôle |
+| --- | --- | --- |
+| Arrêt | | Appareil de l'arrêt. |
+| Ligne surveillée | toutes | Indice (`T9`, `RER Z`) ou identifiant IDFM. |
+| Début / fin de la plage | 06:30 – 09:30 | Plage horaire du trajet. |
+| Jours | tous | Jours où l'alerte est active. |
+| Cibles de notification | aucune | Entités `notify`. |
+| Autres actions | aucune | Actions en plus, avec `title` et `message`. |
+
+Une perturbation qui disparaît pendant une panne de l'info trafic n'est pas
+annoncée comme terminée.
+
+## Installation manuelle
+
+Sans le bouton : copier les fichiers YAML dans
+`config/blueprints/automation/idf_mobilite/` puis recharger les automatisations.

@@ -10,11 +10,71 @@
 | `sensor.<arrêt>_etat_du_trafic` | `ok`, `info`, `warn`, `stop` | `lines` |
 | `binary_sensor.<arrêt>_perturbation` | `on` si une perturbation touche une ligne de l'arrêt | `lines`, `titles`, `categories` |
 | `sensor.<arrêt>_dernier_releve` (diagnostic) | heure du plus ancien relevé affiché | `errors` |
+| `sensor.<arrêt>_distance_a_pied` | distance à pied jusqu'au quai le plus proche (m, arrondie à 10 m) | `source` |
+| `sensor.<arrêt>_temps_de_marche` | temps de marche en minutes | `source`, `margin` |
+| `sensor.<arrêt>_prochain_depart_atteignable` | horodatage du premier départ encore attrapable à pied | `line`, `destination`, `platform`, `delay` |
+| `sensor.<arrêt>_heure_de_depart_conseillee` | heure à laquelle partir pour ce départ | `line`, `destination`, `departure` |
+| `sensor.<arrêt>_partir_dans` | minutes avant de partir, décomptées chaque minute | `line`, `destination`, `leave_at` |
+| `binary_sensor.<arrêt>_il_est_temps_de_partir` | `on` à partir de « Avertissement » minutes avant l'heure de départ | `leave_at`, `leave_in`, `line`, `destination` |
+| `event.<arrêt>_evenements` | événements de l'arrêt (voir [Événements](#evenements)) | `event_type` et données |
+| `switch.<arrêt>_interrogation` (configuration) | `off` : l'arrêt n'est plus interrogé | |
 
 Les entités sont nommées d'après l'arrêt (`has_entity_name`) ; leurs noms sont
 traduits en français et en anglais. « Prochain départ », « Minutes avant
-départ », « Retard » et « Statut » sont recalculés chaque minute à partir du
-dernier relevé, sans requête : un départ passé disparaît dès la minute suivante.
+départ », « Retard », « Statut » et les entités de marche sont recalculés chaque
+minute à partir du dernier relevé, sans requête : un départ passé disparaît dès
+la minute suivante, « Partir dans » décompte même avec un relevé toutes les
+15 min.
+
+## Trajet à pied
+
+Les six entités de marche existent quand le **trajet à pied** de l'arrêt est
+activé (c'est le cas par défaut, y compris pour les arrêts ajoutés avant cette
+version ; voir [Configuration](configuration.md#trajet-a-pied)).
+
+- **Distance à pied** : distance à vol d'oiseau entre la zone de départ et le
+  quai le plus proche, multipliée par le facteur de détour, arrondie à 10 m.
+- **Temps de marche** : distance ÷ vitesse, arrondi à la minute supérieure ;
+  avec la méthode « Fixe », le temps saisi.
+- **Heure de départ conseillée** de chaque passage : heure du passage − marche
+  depuis son quai − marge, **arrondie à la minute inférieure** (partir un peu
+  tôt plutôt que trop tard). Elle est publiée dans `departures[].leave_at`.
+- **Prochain départ atteignable** : premier passage qui roule, des « Lignes pour
+  les alertes » (toutes par défaut), dont l'heure de départ conseillée n'est pas
+  encore passée.
+- **Partir dans** : minutes jusqu'à cette heure, arrondies au-dessus (0 =
+  maintenant).
+- **Il est temps de partir** : `on` quand « Partir dans » ≤ « Avertissement ».
+  Sur une ligne très fréquente (métro), il peut rester `on` longtemps : c'est
+  attendu, l'événement `time_to_leave` est le bon déclencheur ponctuel.
+
+Exemple : maison à 445 m à vol d'oiseau du quai, détour 1,3 → 578 m (affiché
+580 m) ; à 4,5 km/h → 7 min 43 s (affiché 8 min) ; marge 2 min ; passage à
+08:20 → partir à **08:10**.
+
+Aucune coordonnée n'est publiée, journalisée ni incluse dans les diagnostics :
+seules la distance arrondie et les minutes le sont.
+
+## Événements
+
+L'entité `event.<arrêt>_evenements` émet :
+
+| `event_type` | Quand | Données |
+| --- | --- | --- |
+| `disruption_started` | une perturbation apparaît sur une ligne de l'arrêt | `message_id`, `lines`, `line_names`, `title`, `effect`, `category`, `valid_until` |
+| `disruption_ended` | elle disparaît (pas pendant une panne de l'info trafic) | `message_id`, `lines`, `line_names`, `title` |
+| `departure_cancelled` | un départ de l'heure à venir est supprimé, une fois par course | `journey_ref`, `line_id`, `line`, `destination`, `platform`, `aimed`, `expected` |
+| `departure_delayed` | un départ de l'heure à venir atteint le seuil de retard, puis chaque palier suivant | idem + `delay`, `previous_delay` |
+| `leave_soon` | « Partir dans » atteint « Avertissement », une fois par passage | idem + `departure`, `departure_time` (HH:MM locale), `leave_at`, `leave_in`, `walk_time` |
+| `time_to_leave` | « Partir dans » atteint 0, une fois par passage | idem |
+
+Rien n'est émis au premier relevé, ni après un redémarrage ou un rechargement :
+l'état courant sert de référence. Un arrêt dont l'interrogation est coupée
+n'émet rien. Le seuil de retard se règle dans les [options](configuration.md#options).
+
+Chaque événement est aussi émis sur le bus sous le type `idf_mobilite_event`,
+avec `device_id`, `entity_id` et `event_type` : c'est ce qu'utilisent les
+[blueprints](blueprints.md), qui désignent l'arrêt par son appareil.
 
 ## Appareil « API PRIM »
 
@@ -89,6 +149,7 @@ Chaque départ :
 | `vehicle_features` | `["shortTrain"]` | caractéristiques du véhicule |
 | `train_length` | `short`, `long`, `null` | longueur du train quand PRIM la donne |
 | `siri_status` | `onTime` | statut SIRI brut (`status` passe à `delayed` dès 2 min de retard) |
+| `leave_at` | ISO 8601 | heure de départ conseillée à pied pour ce passage, `null` sans trajet à pied |
 
 ## `messages`
 
@@ -123,4 +184,12 @@ des clés. Le schéma JSON est publié :
 
 Autres attributs de « Prochain départ » : `traffic_status` (le pire état des
 lignes de l'arrêt), `polling` (`false` quand l'interrogation automatique est
-désactivée) et `next_poll` (heure du prochain relevé prévu).
+désactivée ou que l'interrupteur « Interrogation » de l'arrêt est coupé),
+`next_poll` (heure du prochain relevé prévu) et `walk` (`null` sans trajet
+à pied) :
+
+```json
+{"minutes": 8, "distance_m": 580, "margin": 2, "warn_before": 5, "source": "estimate"}
+```
+
+`walk` n'est pas enregistré par le recorder, comme le tableau des départs.

@@ -36,7 +36,25 @@ de tous les arrêts et l'info trafic de tout le réseau tient en une seule requ�
 | `sensor.<arrêt>_etat_du_trafic` | `ok`, `info`, `warn`, `stop` | `lines` |
 | `binary_sensor.<arrêt>_perturbation` | `on` si une perturbation touche une ligne de l'arrêt | `lines`, `titles`, `categories` |
 | `sensor.<arrêt>_dernier_releve` (diagnostic) | heure du plus ancien relevé affiché | `errors` |
+| `sensor.<arrêt>_distance_a_pied` | distance à pied jusqu'au quai le plus proche (m, arrondie à 10 m) | `source` |
+| `sensor.<arrêt>_temps_de_marche` | temps de marche en minutes | `source`, `margin` |
+| `sensor.<arrêt>_prochain_depart_atteignable` | horodatage du premier départ encore attrapable à pied | `line`, `destination`, `platform`, `delay` |
+| `sensor.<arrêt>_heure_de_depart_conseillee` | heure à laquelle partir pour ce départ | `line`, `destination`, `departure` |
+| `sensor.<arrêt>_partir_dans` | minutes avant de partir, décomptées chaque minute | `line`, `destination`, `leave_at` |
+| `binary_sensor.<arrêt>_il_est_temps_de_partir` | `on` à partir de « Avertissement » minutes avant l'heure de départ | `leave_at`, `leave_in`, `line`, `destination` |
+| `event.<arrêt>_evenements` | événements de l'arrêt (voir [Événements](https://fiveelements.github.io/ha-idf-mobilite/entites/#evenements)) | `event_type` et données |
+| `switch.<arrêt>_interrogation` (configuration) | `off` : l'arrêt n'est plus interrogé | |
 
+- **Trajet à pied** : distance et temps de marche depuis la maison (ou une
+  autre zone), prochain départ atteignable, heure de départ conseillée,
+  « Partir dans » et « Il est temps de partir », calculés dans Home Assistant
+  sans aucune requête ni coordonnée publiée.
+- **Événements** par arrêt : début et fin de perturbation, départ supprimé ou
+  retardé, départ bientôt / il est temps de partir ; **interrupteur
+  d'interrogation** par arrêt (économiser le quota la nuit).
+- **Actions** `idf_mobilite.get_departures` (depuis le cache, sans requête) et
+  `idf_mobilite.refresh` (bornée) ; deux **blueprints** d'alerte (départ à
+  pied, perturbation avant le trajet).
 - **Départs fusionnés** sur plusieurs quais, triés, dédoublonnés, enrichis du nom
   officiel, du mode et des **couleurs de ligne** (référentiel IDFM, cache 24 h).
 - **Temps réel ou théorique** distingué (`realtime`), **retard** en minutes,

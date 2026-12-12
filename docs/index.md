@@ -19,6 +19,14 @@ un appareil « API PRIM » porte les capteurs de quota.
 | `sensor.<arrêt>_etat_du_trafic` | `ok`, `info`, `warn`, `stop` | `lines` |
 | `binary_sensor.<arrêt>_perturbation` | `on` si une perturbation touche une ligne de l'arrêt | `lines`, `titles`, `categories` |
 | `sensor.<arrêt>_dernier_releve` (diagnostic) | heure du plus ancien relevé affiché | `errors` |
+| `sensor.<arrêt>_distance_a_pied` | distance à pied jusqu'au quai le plus proche (m, arrondie à 10 m) | `source` |
+| `sensor.<arrêt>_temps_de_marche` | temps de marche en minutes | `source`, `margin` |
+| `sensor.<arrêt>_prochain_depart_atteignable` | horodatage du premier départ encore attrapable à pied | `line`, `destination`, `platform`, `delay` |
+| `sensor.<arrêt>_heure_de_depart_conseillee` | heure à laquelle partir pour ce départ | `line`, `destination`, `departure` |
+| `sensor.<arrêt>_partir_dans` | minutes avant de partir, décomptées chaque minute | `line`, `destination`, `leave_at` |
+| `binary_sensor.<arrêt>_il_est_temps_de_partir` | `on` à partir de « Avertissement » minutes avant l'heure de départ | `leave_at`, `leave_in`, `line`, `destination` |
+| `event.<arrêt>_evenements` | événements de l'arrêt (voir [Événements](entites.md#evenements)) | `event_type` et données |
+| `switch.<arrêt>_interrogation` (configuration) | `off` : l'arrêt n'est plus interrogé | |
 
 Les cartes Lovelace au style IDFM sont publiées à part :
 [ha-idf-mobilite-cards](https://fiveelements.github.io/ha-idf-mobilite-cards/).
@@ -28,4 +36,7 @@ Les cartes Lovelace au style IDFM sont publiées à part :
 - un tableau des prochains départs dans l'entrée, sur une tablette ;
 - une notification « tram dans 5 min » le matin en semaine ;
 - une alerte quand une ligne habituelle est perturbée ou interrompue ;
-- un voyant (lumière, LED) qui change de couleur selon le temps restant.
+- un voyant (lumière, LED) qui change de couleur selon le temps restant ;
+- « il est temps de partir » d'après le temps de marche depuis la maison, avec
+  le [blueprint d'alerte de départ](blueprints.md) ;
+- couper l'interrogation d'un arrêt la nuit pour économiser le quota.
