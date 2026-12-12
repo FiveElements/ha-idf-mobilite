@@ -61,6 +61,25 @@
       },
       "leave_in": {
         "default": "mdi:timer-sand"
+      },
+      "collection_level": {
+        "default": "mdi:thermometer",
+        "state": {
+          "hot": "mdi:fire",
+          "warm": "mdi:thermometer",
+          "cold": "mdi:snowflake",
+          "suspended": "mdi:pause-circle-outline",
+          "manual": "mdi:hand-back-right-outline"
+        }
+      },
+      "poll_interval": {
+        "default": "mdi:timer-sync-outline"
+      },
+      "requests_today": {
+        "default": "mdi:counter"
+      },
+      "requests_saved_today": {
+        "default": "mdi:piggy-bank-outline"
       }
     },
     "binary_sensor": {
@@ -109,6 +128,12 @@
     },
     "refresh": {
       "service": "mdi:refresh"
+    },
+    "watch": {
+      "service": "mdi:eye-outline"
+    },
+    "reset_learning": {
+      "service": "mdi:broom"
     }
   }
 }

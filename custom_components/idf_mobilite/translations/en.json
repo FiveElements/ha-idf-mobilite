@@ -108,6 +108,18 @@
                 "warn_before": "Minutes before the leaving time when “Time to leave” turns on and the “leave_soon” event fires.",
                 "alert_lines": "With none selected, every line shown counts."
               }
+            },
+            "collection": {
+              "name": "Smart collection",
+              "description": "When should this stop be refreshed often?",
+              "data": {
+                "demand_entities": "Refresh often while",
+                "presence_zone": "Presence zone"
+              },
+              "data_description": {
+                "demand_entities": "Schedules, toggles, binary sensors, calendars or timers: while one is active, the stop is polled at the shortest interval. Unlike the “Polling” switch, an entity that is off does not stop polling.",
+                "presence_zone": "While someone is in this zone, the stop stays “warm” (polled every few minutes). Ignored when no person is tracked."
+              }
             }
           }
         },
@@ -149,6 +161,18 @@
                 "warn_before": "Minutes before the leaving time when “Time to leave” turns on and the “leave_soon” event fires.",
                 "alert_lines": "With none selected, every line shown counts."
               }
+            },
+            "collection": {
+              "name": "Smart collection",
+              "description": "When should this stop be refreshed often?",
+              "data": {
+                "demand_entities": "Refresh often while",
+                "presence_zone": "Presence zone"
+              },
+              "data_description": {
+                "demand_entities": "Schedules, toggles, binary sensors, calendars or timers: while one is active, the stop is polled at the shortest interval. Unlike the “Polling” switch, an entity that is off does not stop polling.",
+                "presence_zone": "While someone is in this zone, the stop stays “warm” (polled every few minutes). Ignored when no person is tracked."
+              }
             }
           }
         }
@@ -175,13 +199,19 @@
           "scan_interval": "Departures",
           "message_interval": "Traffic messages",
           "adaptive_polling": "Adaptive polling",
-          "delay_threshold": "Delay threshold"
+          "delay_threshold": "Delay threshold",
+          "collection_mode": "Collection",
+          "learning": "Learn habits",
+          "default_presence_zone": "Default presence zone"
         },
         "data_description": {
           "scan_interval": "Seconds between two polls of a platform whose next departure is near. Each platform costs one PRIM request per poll.",
           "message_interval": "Seconds between two refreshes of the network-wide traffic feed (one PRIM request shared by every stop, line and API key).",
           "adaptive_polling": "Poll a platform less often while its next departure is far away (every 5 min beyond 20 min, every 15 min beyond an hour or with no departure).",
-          "delay_threshold": "Delay from which the “Departure delayed” event fires, then again at each further step of that size."
+          "delay_threshold": "Delay from which the “Departure delayed” event fires, then again at each further step of that size.",
+          "collection_mode": "Economy: fewer requests, stops put to sleep when nobody is around. Balanced: polled at the departures interval during trips, every 2 min when someone is present, every 15 min otherwise. Responsive: down to 30 s during trips. Without any signal configured (no demand entity, no tracked presence zone), a stop is polled as before (balanced, responsive).",
+          "learning": "Remembers, on this instance only, the quarter-hours when stops are asked for, to refresh them ahead of time. Nothing is sent nor published; turning it off erases the history.",
+          "default_presence_zone": "Zone whose occupancy makes a stop “warm” when it has no other. Empty: presence is ignored."
         }
       }
     }
@@ -191,6 +221,13 @@
       "options": {
         "estimate": "Estimate",
         "manual": "Fixed"
+      }
+    },
+    "collection_mode": {
+      "options": {
+        "economy": "Economy",
+        "balanced": "Balanced",
+        "responsive": "Responsive"
       }
     }
   },
@@ -376,6 +413,62 @@
       },
       "leave_in": {
         "name": "Leave in"
+      },
+      "collection_level": {
+        "name": "Collection level",
+        "state": {
+          "hot": "Hot",
+          "warm": "Warm",
+          "cold": "Cold",
+          "suspended": "Suspended",
+          "manual": "On request"
+        },
+        "state_attributes": {
+          "reason": {
+            "name": "Reason",
+            "state": {
+              "explicit": "Explicit request",
+              "watch": "Watch",
+              "window": "Active window",
+              "habit": "Habit",
+              "presence": "Presence",
+              "automation": "Used by an automation",
+              "default": "No signal configured",
+              "none": "No active signal",
+              "switch": "Polling off",
+              "idle": "Sleeping (nobody around)",
+              "quota": "PRIM quota tight",
+              "manual": "Periodic polling disabled"
+            }
+          },
+          "interval": {
+            "name": "Interval"
+          },
+          "next_poll": {
+            "name": "Next poll"
+          },
+          "freshness": {
+            "name": "Freshness",
+            "state": {
+              "fresh": "Up to date",
+              "recent": "Recent",
+              "stale": "Stale",
+              "restored": "Restored at startup",
+              "none": "No data"
+            }
+          }
+        }
+      },
+      "poll_interval": {
+        "name": "Poll interval"
+      },
+      "requests_today": {
+        "name": "PRIM requests today",
+        "unit_of_measurement": "requests"
+      },
+      "requests_saved_today": {
+        "name": "Requests saved today",
+        "unit_of_measurement": "requests"
       }
     },
     "binary_sensor": {
@@ -458,6 +551,34 @@
         "include_messages": {
           "name": "Traffic messages too",
           "description": "Also re-read the traffic messages (the shared network feed is downloaded again only when due)."
+        },
+        "device_id": {
+          "name": "Stops",
+          "description": "Only these stops (which get “hot” for a few minutes). Empty: every stop of the entry."
+        }
+      }
+    },
+    "watch": {
+      "name": "Watch a stop",
+      "description": "Refreshes the chosen stops often for the given time (for instance when a trip starts). 0 cancels.",
+      "fields": {
+        "device_id": {
+          "name": "Stops",
+          "description": "Stop devices of the integration."
+        },
+        "minutes": {
+          "name": "Duration",
+          "description": "Minutes of watching, at most 240."
+        }
+      }
+    },
+    "reset_learning": {
+      "name": "Forget habits",
+      "description": "Erases the learned habits of the chosen stops (all when empty).",
+      "fields": {
+        "device_id": {
+          "name": "Stops",
+          "description": "Empty: every stop."
         }
       }
     }
@@ -493,6 +614,28 @@
     "quota_exhausted": {
       "title": "PRIM quota exhausted ({api})",
       "description": "PRIM refuses {api} requests until its daily quota is renewed. The integration retries on its own; other data keep updating."
+    },
+    "collector_migration": {
+      "title": "Let the integration choose when to poll PRIM",
+      "fix_flow": {
+        "step": {
+          "init": {
+            "title": "Switch to smart collection",
+            "description": "Periodic polling is disabled and an automation refreshes the stops (about {observed} requests a day). Smart collection polls often during your trips and spaces out the rest of the time. Once confirmed, turn off your automation yourself: while it runs, each of its calls only refreshes the stop it targets.",
+            "data": {
+              "collection_mode": "Collection",
+              "default_presence_zone": "Default presence zone"
+            },
+            "data_description": {
+              "collection_mode": "Balanced suits most uses.",
+              "default_presence_zone": "Empty: presence is ignored."
+            }
+          }
+        },
+        "abort": {
+          "entry_not_found": "The entry no longer exists."
+        }
+      }
     }
   }
 }

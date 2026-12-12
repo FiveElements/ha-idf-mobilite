@@ -73,4 +73,10 @@ async def async_get_config_entry_diagnostics(
         },
         "traffic_feed": runtime.feed.diagnostics(),
         "quota": runtime.quota.as_dict(),
+        # Levels, intervals and counters; signals as booleans. Never the
+        # habits histogram nor the number of people in a zone.
+        "collector": {
+            **departures.collector.as_dict(),
+            "signals": runtime.demand.diagnostics(),
+        },
     }

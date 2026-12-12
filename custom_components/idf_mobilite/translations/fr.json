@@ -108,6 +108,18 @@
                 "warn_before": "Minutes avant l'heure de départ où « Il est temps de partir » s'active et où l'événement « leave_soon » est émis.",
                 "alert_lines": "Si aucune n'est choisie, toutes les lignes affichées comptent."
               }
+            },
+            "collection": {
+              "name": "Collecte intelligente",
+              "description": "Quand cet arrêt doit-il être actualisé souvent ?",
+              "data": {
+                "demand_entities": "Actualiser souvent quand",
+                "presence_zone": "Zone de présence"
+              },
+              "data_description": {
+                "demand_entities": "Plannings, interrupteurs, capteurs binaires, calendriers ou minuteurs : tant que l'un est actif, l'arrêt est relevé à l'intervalle le plus court. Contrairement au switch « Interrogation », une entité éteinte ne coupe pas l'arrêt.",
+                "presence_zone": "Tant que quelqu'un est dans cette zone, l'arrêt reste « tiède » (relevé toutes les quelques minutes). Ignorée si aucune personne n'est suivie."
+              }
             }
           }
         },
@@ -149,6 +161,18 @@
                 "warn_before": "Minutes avant l'heure de départ où « Il est temps de partir » s'active et où l'événement « leave_soon » est émis.",
                 "alert_lines": "Si aucune n'est choisie, toutes les lignes affichées comptent."
               }
+            },
+            "collection": {
+              "name": "Collecte intelligente",
+              "description": "Quand cet arrêt doit-il être actualisé souvent ?",
+              "data": {
+                "demand_entities": "Actualiser souvent quand",
+                "presence_zone": "Zone de présence"
+              },
+              "data_description": {
+                "demand_entities": "Plannings, interrupteurs, capteurs binaires, calendriers ou minuteurs : tant que l'un est actif, l'arrêt est relevé à l'intervalle le plus court. Contrairement au switch « Interrogation », une entité éteinte ne coupe pas l'arrêt.",
+                "presence_zone": "Tant que quelqu'un est dans cette zone, l'arrêt reste « tiède » (relevé toutes les quelques minutes). Ignorée si aucune personne n'est suivie."
+              }
             }
           }
         }
@@ -175,13 +199,19 @@
           "scan_interval": "Départs",
           "message_interval": "Messages trafic",
           "adaptive_polling": "Interrogation adaptative",
-          "delay_threshold": "Seuil de retard"
+          "delay_threshold": "Seuil de retard",
+          "collection_mode": "Collecte",
+          "learning": "Apprendre les habitudes",
+          "default_presence_zone": "Zone de présence par défaut"
         },
         "data_description": {
           "scan_interval": "Secondes entre deux relevés d'un quai dont le prochain départ est proche. Chaque quai coûte une requête PRIM par relevé.",
           "message_interval": "Secondes entre deux rafraîchissements de l'info trafic de tout le réseau (une seule requête PRIM, partagée par tous les arrêts, toutes les lignes et toutes les clés).",
           "adaptive_polling": "Interroge moins souvent un quai dont le prochain départ est lointain (toutes les 5 min au-delà de 20 min, toutes les 15 min au-delà d'une heure ou sans départ).",
-          "delay_threshold": "Retard à partir duquel l'événement « Départ retardé » est émis, puis de nouveau à chaque palier de cette taille."
+          "delay_threshold": "Retard à partir duquel l'événement « Départ retardé » est émis, puis de nouveau à chaque palier de cette taille.",
+          "collection_mode": "Économe : moins de requêtes, arrêts mis en veille quand personne n'est là. Équilibré : relevé à l'intervalle des départs pendant les trajets, toutes les 2 min quand quelqu'un est présent, toutes les 15 min sinon. Réactif : jusqu'à 30 s pendant les trajets. Sans aucun signal configuré (ni entité de demande, ni zone de présence suivie), un arrêt est relevé comme avant (équilibré, réactif).",
+          "learning": "Retient, sur cette instance seulement, les quarts d'heure où les arrêts sont demandés, pour les actualiser à l'avance. Rien n'est envoyé ni publié ; désactiver efface l'historique.",
+          "default_presence_zone": "Zone dont l'occupation rend un arrêt « tiède » quand il n'en a pas d'autre. Vide : la présence n'est pas prise en compte."
         }
       }
     }
@@ -191,6 +221,13 @@
       "options": {
         "estimate": "Estimation",
         "manual": "Fixe"
+      }
+    },
+    "collection_mode": {
+      "options": {
+        "economy": "Économe",
+        "balanced": "Équilibré",
+        "responsive": "Réactif"
       }
     }
   },
@@ -376,6 +413,62 @@
       },
       "leave_in": {
         "name": "Partir dans"
+      },
+      "collection_level": {
+        "name": "Niveau de collecte",
+        "state": {
+          "hot": "Chaud",
+          "warm": "Tiède",
+          "cold": "Froid",
+          "suspended": "Suspendu",
+          "manual": "À la demande"
+        },
+        "state_attributes": {
+          "reason": {
+            "name": "Raison",
+            "state": {
+              "explicit": "Demande explicite",
+              "watch": "Surveillance",
+              "window": "Plage active",
+              "habit": "Habitude",
+              "presence": "Présence",
+              "automation": "Utilisé par une automatisation",
+              "default": "Aucun signal configuré",
+              "none": "Aucun signal actif",
+              "switch": "Interrogation coupée",
+              "idle": "Veille (personne n'est là)",
+              "quota": "Quota PRIM tendu",
+              "manual": "Interrogation périodique désactivée"
+            }
+          },
+          "interval": {
+            "name": "Intervalle"
+          },
+          "next_poll": {
+            "name": "Prochain relevé"
+          },
+          "freshness": {
+            "name": "Fraîcheur",
+            "state": {
+              "fresh": "À jour",
+              "recent": "Récent",
+              "stale": "Périmé",
+              "restored": "Repris au démarrage",
+              "none": "Aucune donnée"
+            }
+          }
+        }
+      },
+      "poll_interval": {
+        "name": "Intervalle de relevé"
+      },
+      "requests_today": {
+        "name": "Requêtes PRIM aujourd'hui",
+        "unit_of_measurement": "requêtes"
+      },
+      "requests_saved_today": {
+        "name": "Requêtes économisées aujourd'hui",
+        "unit_of_measurement": "requêtes"
       }
     },
     "binary_sensor": {
@@ -458,6 +551,34 @@
         "include_messages": {
           "name": "Messages trafic aussi",
           "description": "Relit aussi les messages trafic (le flux réseau partagé n'est retéléchargé que s'il est dû)."
+        },
+        "device_id": {
+          "name": "Arrêts",
+          "description": "Seulement ces arrêts (qui passent « chauds » quelques minutes). Vide : tous les arrêts de l'entrée."
+        }
+      }
+    },
+    "watch": {
+      "name": "Surveiller un arrêt",
+      "description": "Actualise souvent les arrêts choisis pendant la durée donnée (par exemple au début d'un trajet). 0 annule.",
+      "fields": {
+        "device_id": {
+          "name": "Arrêts",
+          "description": "Appareils d'arrêt de l'intégration."
+        },
+        "minutes": {
+          "name": "Durée",
+          "description": "Minutes de surveillance, 240 au plus."
+        }
+      }
+    },
+    "reset_learning": {
+      "name": "Oublier les habitudes",
+      "description": "Efface les habitudes apprises des arrêts choisis (tous si vide).",
+      "fields": {
+        "device_id": {
+          "name": "Arrêts",
+          "description": "Vide : tous les arrêts."
         }
       }
     }
@@ -493,6 +614,28 @@
     "quota_exhausted": {
       "title": "Quota PRIM épuisé ({api})",
       "description": "PRIM refuse les requêtes {api} jusqu'au renouvellement du quota journalier. L'intégration réessaie seule ; les autres données continuent de se mettre à jour."
+    },
+    "collector_migration": {
+      "title": "Laisser l'intégration choisir quand interroger PRIM",
+      "fix_flow": {
+        "step": {
+          "init": {
+            "title": "Passer à la collecte intelligente",
+            "description": "L'interrogation périodique est désactivée et une automatisation actualise les arrêts (environ {observed} requêtes par jour). La collecte intelligente relève souvent pendant vos trajets et espace le reste du temps. Après validation, désactivez vous-même votre automatisation : tant qu'elle tourne, chacun de ses appels n'actualise plus que l'arrêt qu'elle vise.",
+            "data": {
+              "collection_mode": "Collecte",
+              "default_presence_zone": "Zone de présence par défaut"
+            },
+            "data_description": {
+              "collection_mode": "Équilibré convient à la plupart des usages.",
+              "default_presence_zone": "Vide : la présence n'est pas prise en compte."
+            }
+          }
+        },
+        "abort": {
+          "entry_not_found": "L'entrée n'existe plus."
+        }
+      }
     }
   }
 }

@@ -14,6 +14,7 @@ from homeassistant.const import EntityCategory, UnitOfLength, UnitOfTime
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.event import async_call_later
+from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
 
 from .api import ApiName, QuotaTracker
@@ -25,6 +26,7 @@ from .board import (
     minutes_until,
     next_status,
 )
+from .collector import INTEREST_STATES
 from .const import (
     CONF_COMMUNE,
     CONF_MONITORING_REFS,
@@ -32,7 +34,7 @@ from .const import (
     CONTRACT_VERSION,
     SUBENTRY_STOP,
 )
-from .coordinator import IdfMobiliteConfigEntry
+from .coordinator import DeparturesCoordinator, IdfMobiliteConfigEntry
 from .entity import (
     IdfMobiliteEntity,
     TrafficEntity,
@@ -75,6 +77,8 @@ async def async_setup_entry(
                 TrafficStatusSensor(coordinator, subentry, "traffic_status"),
                 TrafficMessagesSensor(coordinator, subentry, "traffic_messages"),
                 LastUpdateSensor(coordinator, subentry, "last_update"),
+                CollectionLevelSensor(coordinator, subentry, "collection_level"),
+                PollIntervalSensor(coordinator, subentry, "poll_interval"),
             ],
             config_subentry_id=subentry.subentry_id,
         )
@@ -94,6 +98,12 @@ async def async_setup_entry(
     async_add_entities(
         QuotaSensor(entry.entry_id, entry.runtime_data.quota, api, enabled)
         for api, enabled in QUOTA_SENSORS.items()
+    )
+    async_add_entities(
+        [
+            RequestsTodaySensor(coordinator, entry.entry_id, "requests_today"),
+            RequestsSavedSensor(coordinator, entry.entry_id, "requests_saved_today"),
+        ]
     )
 
 
@@ -127,6 +137,9 @@ class NextDepartureSensor(_NextDepartureEntity, SensorEntity):
             "last_update",
             "next_poll",
             "walk",
+            "poll_interval",
+            "freshness",
+            "data_age",
         }
     )
 
@@ -160,6 +173,12 @@ class NextDepartureSensor(_NextDepartureEntity, SensorEntity):
             else None,
             # Minutes and a rounded distance, never a coordinate.
             "walk": dict(data.walk) if data and data.walk else None,
+            # Smart collection (additions to contract v1).
+            "interest": data.interest if data else None,
+            "interest_reason": data.interest_reason if data else None,
+            "poll_interval": data.poll_interval if data else None,
+            "freshness": data.freshness if data else "none",
+            "data_age": data.data_age if data else None,
         }
 
 
@@ -315,6 +334,126 @@ class LastUpdateSensor(IdfMobiliteEntity, SensorEntity):
         """Return the errors of the stop."""
         data = self.stop_data
         return {"errors": data.errors if data else []}
+
+
+class CollectionLevelSensor(IdfMobiliteEntity, SensorEntity):
+    """How much the stop is wanted now: hot, warm, cold, suspended, manual."""
+
+    _attr_device_class = SensorDeviceClass.ENUM
+    _attr_options = INTEREST_STATES
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _unrecorded_attributes = frozenset({"interval", "next_poll", "freshness"})
+
+    @property
+    def native_value(self) -> str | None:
+        """Return the collection level of the stop."""
+        data = self.stop_data
+        return data.interest if data else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Return why, how often, when next, how fresh."""
+        data = self.stop_data
+        return {
+            "reason": data.interest_reason if data else None,
+            "interval": data.poll_interval if data else None,
+            "next_poll": data.next_poll.isoformat()
+            if data and data.next_poll
+            else None,
+            "freshness": data.freshness if data else "none",
+        }
+
+
+class PollIntervalSensor(IdfMobiliteEntity, SensorEntity):
+    """Current poll interval of the stop; none while suspended or manual."""
+
+    _attr_device_class = SensorDeviceClass.DURATION
+    _attr_native_unit_of_measurement = UnitOfTime.SECONDS
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_entity_registry_enabled_default = False
+
+    @property
+    def native_value(self) -> int | None:
+        """Return the interval in seconds."""
+        data = self.stop_data
+        return data.poll_interval if data else None
+
+
+class _RequestsSensor(CoordinatorEntity[DeparturesCoordinator], SensorEntity):
+    """A daily request counter of the entry, on its API device.
+
+    Written at most once per QUOTA_WRITE_INTERVAL: the coordinator updates
+    far more often than a daily count needs. Reset at local midnight, which
+    TOTAL_INCREASING reads as a new cycle.
+    """
+
+    _attr_has_entity_name = True
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_state_class = SensorStateClass.TOTAL_INCREASING
+
+    def __init__(
+        self, coordinator: DeparturesCoordinator, entry_id: str, key: str
+    ) -> None:
+        """Attach the sensor to the API device of the entry."""
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{entry_id}_{key}"
+        self._attr_translation_key = key
+        self._attr_device_info = api_device_info(entry_id)
+        self._last_write: datetime | None = None
+
+    @callback
+    def _handle_coordinator_update(self) -> None:
+        """Write the state, at most once per QUOTA_WRITE_INTERVAL."""
+        now = dt_util.utcnow()
+        if self._last_write is None or now - self._last_write >= QUOTA_WRITE_INTERVAL:
+            self._last_write = now
+            self.async_write_ha_state()
+
+    @property
+    def available(self) -> bool:
+        """Return True once the counters exist: they survive a failed poll."""
+        return True
+
+
+class RequestsTodaySensor(_RequestsSensor):
+    """PRIM requests sent today by the entry, every API."""
+
+    _unrecorded_attributes = frozenset({"by_api", "by_reason"})
+
+    @property
+    def native_value(self) -> int:
+        """Return the requests of the day."""
+        return self.coordinator.collector.counters.total()
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Return the requests per API and per reason."""
+        counters = self.coordinator.collector.counters
+        return {"by_api": dict(counters.made), "by_reason": dict(counters.by_reason)}
+
+
+class RequestsSavedSensor(_RequestsSensor):
+    """stop-monitoring requests saved today against a fixed poll."""
+
+    _unrecorded_attributes = frozenset({"baseline", "saved_percent"})
+
+    @property
+    def native_value(self) -> int:
+        """Return the requests saved today."""
+        return self.coordinator.collector.counters.saved()
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Return the reference and the share saved."""
+        counters = self.coordinator.collector.counters
+        baseline = round(counters.baseline)
+        return {
+            "baseline": baseline,
+            "saved_percent": round(100 * counters.saved() / baseline, 1)
+            if baseline
+            else 0.0,
+        }
 
 
 class WalkDistanceSensor(WalkEntity, SensorEntity):

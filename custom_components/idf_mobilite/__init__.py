@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import timedelta
+from typing import Any
 
 from homeassistant.const import CONF_API_KEY, Platform
 from homeassistant.core import HomeAssistant
@@ -12,8 +13,18 @@ from homeassistant.helpers.storage import Store
 from homeassistant.helpers.typing import ConfigType
 
 from .api import OpenDataClient, PrimClient, QuotaTracker
-from .const import CONF_MESSAGE_INTERVAL, DEFAULT_MESSAGE_INTERVAL, DOMAIN
+from .const import (
+    CONF_COLLECTION_MODE,
+    CONF_DEFAULT_PRESENCE_ZONE,
+    CONF_LEARNING,
+    CONF_MESSAGE_INTERVAL,
+    DEFAULT_COLLECTION_MODE,
+    DEFAULT_LEARNING,
+    DEFAULT_MESSAGE_INTERVAL,
+    DOMAIN,
+)
 from .coordinator import IdfMobiliteConfigEntry, setup_runtime
+from .demand import DemandTracker
 from .feed import DATA_FEED, DisruptionFeed
 from .issues import QuotaIssues
 from .services import async_setup_services
@@ -49,6 +60,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: IdfMobiliteConfigEntry) 
     )
     entry.async_on_unload(lambda: _release_feed(hass, entry.entry_id))
     runtime = setup_runtime(hass, entry, client, OpenDataClient(session), feed)
+    runtime.demand = DemandTracker(hass, entry, runtime.departures)
+    await runtime.demand.async_start()
     issues = QuotaIssues(hass, entry.entry_id, client.quota)
     entry.async_on_unload(issues.async_start())
 
@@ -87,10 +100,37 @@ async def _async_reload_entry(
     await hass.config_entries.async_reload(entry.entry_id)
 
 
+async def async_migrate_entry(
+    hass: HomeAssistant, entry: IdfMobiliteConfigEntry
+) -> bool:
+    """Migrate an entry: 1.1 -> 1.2 adds the smart collection options.
+
+    With no presence zone and no demand entity, a migrated entry polls
+    exactly as before: an update changes nothing until the user opts in.
+    """
+    if entry.version > 1:
+        return False
+    if entry.minor_version < 2:
+        hass.config_entries.async_update_entry(
+            entry,
+            options={
+                CONF_COLLECTION_MODE: DEFAULT_COLLECTION_MODE,
+                CONF_LEARNING: DEFAULT_LEARNING,
+                CONF_DEFAULT_PRESENCE_ZONE: "",
+                **entry.options,
+            },
+            minor_version=2,
+        )
+    return True
+
+
 async def async_remove_entry(
     hass: HomeAssistant, entry: IdfMobiliteConfigEntry
 ) -> None:
-    """Forget the stored polling switches of a removed entry."""
-    await Store[dict[str, list[str]]](
-        hass, 1, f"{DOMAIN}.{entry.entry_id}"
-    ).async_remove()
+    """Forget what the entry stored: switches, boards, habits."""
+    for key in (
+        f"{DOMAIN}.{entry.entry_id}",
+        f"{DOMAIN}.{entry.entry_id}.collector",
+        f"{DOMAIN}.{entry.entry_id}.habits",
+    ):
+        await Store[dict[str, Any]](hass, 1, key).async_remove()

@@ -72,6 +72,8 @@ def _departure_data(dep: Mapping[str, Any]) -> dict[str, Any]:
         "platform": dep.get("platform"),
         "aimed": dep.get("aimed"),
         "expected": dep.get("expected"),
+        # When the quay was polled: how old the news is.
+        "observed_at": dep.get("observed_at"),
     }
 
 

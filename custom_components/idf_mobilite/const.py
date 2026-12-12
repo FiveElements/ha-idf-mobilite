@@ -76,6 +76,43 @@ MIN_SCAN_INTERVAL: Final = 30
 MIN_MESSAGE_INTERVAL: Final = 120
 DEFAULT_ADAPTIVE_POLLING: Final = True
 
+# Smart collection (collector.py): entry options.
+CONF_COLLECTION_MODE: Final = "collection_mode"
+COLLECTION_ECONOMY: Final = "economy"
+COLLECTION_BALANCED: Final = "balanced"
+COLLECTION_RESPONSIVE: Final = "responsive"
+COLLECTION_MODES: Final = [
+    COLLECTION_ECONOMY,
+    COLLECTION_BALANCED,
+    COLLECTION_RESPONSIVE,
+]
+DEFAULT_COLLECTION_MODE: Final = COLLECTION_BALANCED
+CONF_LEARNING: Final = "learning"
+DEFAULT_LEARNING: Final = True
+CONF_DEFAULT_PRESENCE_ZONE: Final = "default_presence_zone"
+# A new entry follows Home; an entry migrated from 1.1 gets "" (none), so
+# an update changes nothing.
+DEFAULT_PRESENCE_ZONE: Final = "zone.home"
+# Section "collection" of the stop subentry.
+CONF_COLLECTION: Final = "collection"
+CONF_DEMAND_ENTITIES: Final = "demand_entities"
+CONF_PRESENCE_ZONE: Final = "presence_zone"
+DEMAND_DOMAINS: Final = [
+    "schedule",
+    "input_boolean",
+    "binary_sensor",
+    "calendar",
+    "timer",
+]
+# idf_mobilite.watch lasts at most this many minutes.
+WATCH_MAX_MINUTES: Final = 240
+DEFAULT_WATCH_MINUTES: Final = 30
+ISSUE_COLLECTOR_MIGRATION: Final = "collector_migration"
+# Explicit requests over 7 days (on 3 distinct days at least) before the
+# migration to smart collection is proposed.
+MIGRATION_MIN_EXPLICIT: Final = 30
+MIGRATION_MIN_DAYS: Final = 3
+
 # Version of the attribute contract of the next_departure sensor with the
 # Lovelace cards. Raised only if a key ever had to go or change type; adding
 # a key leaves it at 1.
