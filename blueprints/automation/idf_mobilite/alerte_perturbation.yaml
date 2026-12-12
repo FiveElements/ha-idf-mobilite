@@ -1,0 +1,130 @@
+blueprint:
+  name: Alerte perturbation avant trajet
+  description: >-
+    Prévient au début et à la fin d'une perturbation sur une ligne d'un arrêt
+    Île-de-France Mobilités, seulement pendant la plage horaire du trajet
+    (événements disruption_started et disruption_ended de l'arrêt).
+  domain: automation
+  source_url: https://github.com/FiveElements/ha-idf-mobilite/blob/main/blueprints/automation/idf_mobilite/alerte_perturbation.yaml
+  homeassistant:
+    min_version: "2026.12.0"
+  input:
+    stop:
+      name: Arrêt
+      description: Appareil de l'arrêt suivi par l'intégration.
+      selector:
+        device:
+          filter:
+            - integration: idf_mobilite
+    line:
+      name: Ligne surveillée
+      description: >-
+        Indice (T9, RER Z) ou identifiant IDFM (C09001). Vide : toutes les
+        lignes de l'arrêt.
+      default: ""
+      selector:
+        text: {}
+    after:
+      name: Début de la plage
+      default: "06:30:00"
+      selector:
+        time: {}
+    before:
+      name: Fin de la plage
+      default: "09:30:00"
+      selector:
+        time: {}
+    days:
+      name: Jours
+      description: Jours où l'alerte est active.
+      default: [mon, tue, wed, thu, fri, sat, sun]
+      selector:
+        select:
+          multiple: true
+          options:
+            - label: Lundi
+              value: mon
+            - label: Mardi
+              value: tue
+            - label: Mercredi
+              value: wed
+            - label: Jeudi
+              value: thu
+            - label: Vendredi
+              value: fri
+            - label: Samedi
+              value: sat
+            - label: Dimanche
+              value: sun
+    notify_targets:
+      name: Cibles de notification
+      description: >-
+        Entités notify qui reçoivent le message (notify.send_message), par
+        exemple celle de l'application mobile. Facultatif.
+      default: []
+      selector:
+        entity:
+          multiple: true
+          filter:
+            - domain: notify
+    actions:
+      name: Autres actions
+      description: >-
+        Actions lancées en plus (notification d'un service notify.*, annonce
+        vocale…). Les variables title et message y sont disponibles.
+      default: []
+      selector:
+        action: {}
+
+triggers:
+  - trigger: event
+    event_type: idf_mobilite_event
+    event_data:
+      device_id: !input stop
+      event_type: disruption_started
+    id: started
+  - trigger: event
+    event_type: idf_mobilite_event
+    event_data:
+      device_id: !input stop
+      event_type: disruption_ended
+    id: ended
+
+variables:
+  line: !input line
+  notify_targets: !input notify_targets
+  disruption: "{{ trigger.event.data }}"
+
+conditions:
+  - condition: time
+    after: !input after
+    before: !input before
+    weekday: !input days
+  - condition: template
+    value_template: >-
+      {{ line == ''
+         or (line | lower) in (disruption.line_names | map('lower') | list)
+         or line in disruption.lines }}
+
+actions:
+  - variables:
+      lines: "{{ disruption.line_names | join(', ') }}"
+      title: >-
+        {{ 'Perturbation' if trigger.id == 'started' else 'Fin de perturbation' }}
+        {{ lines }}
+      message: "{{ disruption.title }}"
+  - if:
+      - condition: template
+        value_template: "{{ notify_targets | count > 0 }}"
+    then:
+      - action: notify.send_message
+        target:
+          entity_id: !input notify_targets
+        data:
+          title: "{{ title }}"
+          message: "{{ message }}"
+  - choose: []
+    default: !input actions
+
+mode: queued
+max: 10

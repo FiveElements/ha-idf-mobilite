@@ -48,7 +48,8 @@ Lint, docs and fuzz install with `--require-hashes` from
 `scripts/lock.sh` (in Docker). The test job is deliberately **not**
 hash-locked: such a lock must carry Home Assistant's exact pins.
 
-`fuzz/fuzz_parser.py` is an Atheris harness for `parser.py`, run for a minute
+`fuzz/fuzz_parser.py` is an Atheris harness for `parser.py` (and `board.py`,
+`walk.py`, `events.py`), run for a minute
 by the CI `Fuzz` job: the parsers never raise on arbitrary JSON or on
 structured SIRI/Navitia answers with fuzzed leaves, and what they return keeps
 the documented keys and types. It loads `parser.py` by path, so it needs no
@@ -163,6 +164,12 @@ workflow waits for the required checks of that commit (and refuses a tag off
   are kept only if alphanumeric.
 - **Quay coordinates are personal-ish data**: `quay_coords` is redacted
   (`latitude`, `longitude`) in diagnostics and never logged.
+- **Coordinates never leave**: quay and origin coordinates are never logged,
+  published in an attribute or event, nor put in diagnostics (`quay_coords` and
+  `distance_m` are redacted). Only a distance rounded to 10 m and minutes are
+  published. No Navitia `journeys` call: walking is computed locally.
+- **Events never replay**: the first evaluation after a load is a reference;
+  a stop whose polling switch is off fires nothing.
 - **Large attributes are unrecorded** (`_unrecorded_attributes`): the board
   changes every minute.
 - **No real place tied to a person** in code, tests, docs or commits: tests use

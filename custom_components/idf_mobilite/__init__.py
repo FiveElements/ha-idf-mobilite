@@ -6,15 +6,31 @@ from datetime import timedelta
 
 from homeassistant.const import CONF_API_KEY, Platform
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.storage import Store
+from homeassistant.helpers.typing import ConfigType
 
 from .api import OpenDataClient, PrimClient, QuotaTracker
-from .const import CONF_MESSAGE_INTERVAL, DEFAULT_MESSAGE_INTERVAL
+from .const import CONF_MESSAGE_INTERVAL, DEFAULT_MESSAGE_INTERVAL, DOMAIN
 from .coordinator import IdfMobiliteConfigEntry, setup_runtime
 from .feed import DATA_FEED, DisruptionFeed
 from .issues import QuotaIssues
+from .services import async_setup_services
 
-PLATFORMS: list[Platform] = [Platform.BINARY_SENSOR, Platform.SENSOR]
+PLATFORMS: list[Platform] = [
+    Platform.BINARY_SENSOR,
+    Platform.EVENT,
+    Platform.SENSOR,
+    Platform.SWITCH,
+]
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
+
+
+async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+    """Register the actions: they exist even before an entry loads."""
+    async_setup_services(hass)
+    return True
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: IdfMobiliteConfigEntry) -> bool:
@@ -69,3 +85,12 @@ async def _async_reload_entry(
     create or drop them together with the coordinator's list of stops.
     """
     await hass.config_entries.async_reload(entry.entry_id)
+
+
+async def async_remove_entry(
+    hass: HomeAssistant, entry: IdfMobiliteConfigEntry
+) -> None:
+    """Forget the stored polling switches of a removed entry."""
+    await Store[dict[str, list[str]]](
+        hass, 1, f"{DOMAIN}.{entry.entry_id}"
+    ).async_remove()

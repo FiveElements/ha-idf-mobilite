@@ -10,11 +10,13 @@ from homeassistant.const import CONF_API_KEY
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 
-from .const import CONTRACT_VERSION
+from .const import CONF_QUAY_COORDS, CONTRACT_VERSION
 from .coordinator import IdfMobiliteConfigEntry
 
-# A stop near home says where home is: its coordinates stay out of reports.
-TO_REDACT = {CONF_API_KEY, "latitude", "longitude"}
+# A stop near home says where home is: its coordinates, and the walking
+# distance to it, stay out of reports. The origin zone's id stays: it helps
+# support and locates nothing.
+TO_REDACT = {CONF_API_KEY, CONF_QUAY_COORDS, "latitude", "longitude", "distance_m"}
 
 
 async def async_get_config_entry_diagnostics(
@@ -27,7 +29,10 @@ async def async_get_config_entry_diagnostics(
     return {
         "entry": async_redact_data(entry.as_dict(), TO_REDACT),
         "contract_version": CONTRACT_VERSION,
-        "stops": [asdict(stop) for stop in departures.stops()],
+        "stops": [
+            async_redact_data(asdict(stop), TO_REDACT) for stop in departures.stops()
+        ],
+        "polling_off": sorted(departures.polling_off),
         "data": {
             subentry_id: {
                 "departures": stop.departures,
@@ -38,6 +43,8 @@ async def async_get_config_entry_diagnostics(
                 else None,
                 "errors": stop.errors,
                 "traffic_status": stop.traffic_status,
+                "polling": stop.polling,
+                "walk": async_redact_data(stop.walk, TO_REDACT) if stop.walk else None,
             }
             for subentry_id, stop in (departures.data or {}).items()
         },

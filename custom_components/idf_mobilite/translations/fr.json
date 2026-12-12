@@ -81,6 +81,34 @@
             "monitoring_refs": "Sans sélection, tous les quais de l'arrêt sont surveillés. Une requête PRIM par quai et par cycle.",
             "lines": "Sans sélection, toutes les lignes desservant l'arrêt sont affichées.",
             "max_departures": "Départs conservés dans les attributs de l'entité « Prochain départ »."
+          },
+          "sections": {
+            "walk": {
+              "name": "Trajet à pied depuis la maison",
+              "description": "Estime la marche jusqu'à cet arrêt et l'heure à laquelle partir. Calcul fait dans Home Assistant : aucune coordonnée n'est envoyée, publiée ni écrite dans les journaux.",
+              "data": {
+                "enabled": "Temps de marche et conseil de départ",
+                "origin": "Point de départ",
+                "mode": "Méthode",
+                "walk_minutes": "Temps de marche",
+                "speed": "Vitesse de marche",
+                "detour": "Facteur de détour",
+                "margin": "Marge",
+                "warn_before": "Avertissement",
+                "alert_lines": "Lignes pour les alertes"
+              },
+              "data_description": {
+                "enabled": "Ajoute à cet arrêt la distance, le temps de marche, le prochain passage atteignable, l'heure de départ conseillée, « Partir dans » et « Il est temps de partir ».",
+                "origin": "Zone d'où vous partez, Maison par défaut.",
+                "mode": "Estimation : distance à vol d'oiseau × facteur de détour, à votre vitesse de marche. Fixe : votre propre temps de marche.",
+                "walk_minutes": "En minutes, requis par la méthode « Fixe ».",
+                "speed": "En km/h ; 4,5 correspond à un pas d'adulte habituel.",
+                "detour": "Distance par les rues divisée par la distance à vol d'oiseau ; 1,3 convient à la plupart des villes.",
+                "margin": "Minutes ajoutées à la marche : rejoindre le quai, acheter un titre.",
+                "warn_before": "Minutes avant l'heure de départ où « Il est temps de partir » s'active et où l'événement « leave_soon » est émis.",
+                "alert_lines": "Si aucune n'est choisie, toutes les lignes affichées comptent."
+              }
+            }
           }
         },
         "reconfigure": {
@@ -94,13 +122,43 @@
             "name": "Nom de l'appareil et préfixe des entités.",
             "lines": "Sans sélection, toutes les lignes desservant l'arrêt sont affichées.",
             "max_departures": "Départs conservés dans les attributs de l'entité « Prochain départ »."
+          },
+          "sections": {
+            "walk": {
+              "name": "Trajet à pied depuis la maison",
+              "description": "Estime la marche jusqu'à cet arrêt et l'heure à laquelle partir. Calcul fait dans Home Assistant : aucune coordonnée n'est envoyée, publiée ni écrite dans les journaux.",
+              "data": {
+                "enabled": "Temps de marche et conseil de départ",
+                "origin": "Point de départ",
+                "mode": "Méthode",
+                "walk_minutes": "Temps de marche",
+                "speed": "Vitesse de marche",
+                "detour": "Facteur de détour",
+                "margin": "Marge",
+                "warn_before": "Avertissement",
+                "alert_lines": "Lignes pour les alertes"
+              },
+              "data_description": {
+                "enabled": "Ajoute à cet arrêt la distance, le temps de marche, le prochain passage atteignable, l'heure de départ conseillée, « Partir dans » et « Il est temps de partir ».",
+                "origin": "Zone d'où vous partez, Maison par défaut.",
+                "mode": "Estimation : distance à vol d'oiseau × facteur de détour, à votre vitesse de marche. Fixe : votre propre temps de marche.",
+                "walk_minutes": "En minutes, requis par la méthode « Fixe ».",
+                "speed": "En km/h ; 4,5 correspond à un pas d'adulte habituel.",
+                "detour": "Distance par les rues divisée par la distance à vol d'oiseau ; 1,3 convient à la plupart des villes.",
+                "margin": "Minutes ajoutées à la marche : rejoindre le quai, acheter un titre.",
+                "warn_before": "Minutes avant l'heure de départ où « Il est temps de partir » s'active et où l'événement « leave_soon » est émis.",
+                "alert_lines": "Si aucune n'est choisie, toutes les lignes affichées comptent."
+              }
+            }
           }
         }
       },
       "error": {
         "no_stop_found": "Aucun arrêt trouvé.",
         "invalid_stop_id": "Identifiant d'arrêt non reconnu.",
-        "cannot_connect": "Open data IDFM injoignable."
+        "cannot_connect": "Open data IDFM injoignable.",
+        "origin_not_found": "Cette zone n'existe pas.",
+        "walk_minutes_required": "Indiquez un temps de marche pour la méthode « Fixe »."
       },
       "abort": {
         "already_configured": "Cet arrêt, ou l'un de ses quais, est déjà surveillé.",
@@ -116,13 +174,23 @@
         "data": {
           "scan_interval": "Départs",
           "message_interval": "Messages trafic",
-          "adaptive_polling": "Interrogation adaptative"
+          "adaptive_polling": "Interrogation adaptative",
+          "delay_threshold": "Seuil de retard"
         },
         "data_description": {
           "scan_interval": "Secondes entre deux relevés d'un quai dont le prochain départ est proche. Chaque quai coûte une requête PRIM par relevé.",
           "message_interval": "Secondes entre deux rafraîchissements de l'info trafic de tout le réseau (une seule requête PRIM, partagée par tous les arrêts, toutes les lignes et toutes les clés).",
-          "adaptive_polling": "Interroge moins souvent un quai dont le prochain départ est lointain (toutes les 5 min au-delà de 20 min, toutes les 15 min au-delà d'une heure ou sans départ)."
+          "adaptive_polling": "Interroge moins souvent un quai dont le prochain départ est lointain (toutes les 5 min au-delà de 20 min, toutes les 15 min au-delà d'une heure ou sans départ).",
+          "delay_threshold": "Retard à partir duquel l'événement « Départ retardé » est émis, puis de nouveau à chaque palier de cette taille."
         }
+      }
+    }
+  },
+  "selector": {
+    "walk_mode": {
+      "options": {
+        "estimate": "Estimation",
+        "manual": "Fixe"
       }
     }
   },
@@ -280,6 +348,34 @@
             "name": "Relevé à"
           }
         }
+      },
+      "walk_distance": {
+        "name": "Distance à pied",
+        "state_attributes": {
+          "source": {
+            "name": "Source"
+          }
+        }
+      },
+      "walk_time": {
+        "name": "Temps de marche",
+        "state_attributes": {
+          "source": {
+            "name": "Source"
+          },
+          "margin": {
+            "name": "Marge"
+          }
+        }
+      },
+      "next_reachable_departure": {
+        "name": "Prochain départ atteignable"
+      },
+      "leave_at": {
+        "name": "Heure de départ conseillée"
+      },
+      "leave_in": {
+        "name": "Partir dans"
       }
     },
     "binary_sensor": {
@@ -296,6 +392,73 @@
             "name": "Titres"
           }
         }
+      },
+      "time_to_leave": {
+        "name": "Il est temps de partir"
+      }
+    },
+    "event": {
+      "events": {
+        "name": "Événements",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "disruption_started": "Début de perturbation",
+              "disruption_ended": "Fin de perturbation",
+              "departure_cancelled": "Départ supprimé",
+              "departure_delayed": "Départ retardé",
+              "leave_soon": "Départ bientôt",
+              "time_to_leave": "Il est temps de partir"
+            }
+          }
+        }
+      }
+    },
+    "switch": {
+      "polling": {
+        "name": "Interrogation"
+      }
+    }
+  },
+  "services": {
+    "get_departures": {
+      "name": "Obtenir les départs",
+      "description": "Renvoie les prochains départs des arrêts choisis, depuis le dernier relevé (aucune requête PRIM).",
+      "fields": {
+        "device_id": {
+          "name": "Arrêts",
+          "description": "Appareils d'arrêt de l'intégration."
+        },
+        "lines": {
+          "name": "Lignes",
+          "description": "Indices (T9, RER Z, Z) ou identifiants IDFM (C09001) ; vide pour toutes les lignes."
+        },
+        "destination": {
+          "name": "Destination",
+          "description": "Partie du nom de la destination ; vide pour toutes."
+        },
+        "limit": {
+          "name": "Nombre maximal",
+          "description": "Départs renvoyés par arrêt."
+        },
+        "include_not_running": {
+          "name": "Inclure les départs qui ne roulent pas",
+          "description": "Renvoie aussi les départs supprimés, partis ou sans montée."
+        }
+      }
+    },
+    "refresh": {
+      "name": "Actualiser",
+      "description": "Relève tout de suite les départs (et, au choix, les messages trafic). Refusé moins de 20 s après un relevé ou quand PRIM demande d'attendre.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Clé API",
+          "description": "Entrée à actualiser ; vide pour toutes."
+        },
+        "include_messages": {
+          "name": "Messages trafic aussi",
+          "description": "Relit aussi les messages trafic (le flux réseau partagé n'est retéléchargé que s'il est dû)."
+        }
       }
     }
   },
@@ -305,6 +468,21 @@
     },
     "invalid_auth": {
       "message": "PRIM refuse la clé API."
+    },
+    "device_not_found": {
+      "message": "L'appareil {device_id} n'est pas un arrêt Île-de-France Mobilités."
+    },
+    "entry_not_found": {
+      "message": "L'entrée {entry_id} n'est pas une entrée Île-de-France Mobilités."
+    },
+    "entry_not_loaded": {
+      "message": "L'intégration de cet arrêt n'est pas chargée."
+    },
+    "rate_limited": {
+      "message": "PRIM demande d'attendre : relevés suspendus jusqu'à {until}."
+    },
+    "refresh_too_soon": {
+      "message": "Dernier relevé il y a moins de {seconds} s : réessayez plus tard."
     }
   },
   "issues": {

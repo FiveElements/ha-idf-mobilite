@@ -1004,3 +1004,21 @@ def test_all_sources_share_message_keys() -> None:
     assert siri[0]["category"] == "disrupted"
     assert navitia[0]["category"] == "interrupted"
     assert navitia[0]["updated_at"] == (BULK_NOW - timedelta(minutes=5)).isoformat()
+
+
+def test_stop_id_from_monitoring_ref() -> None:
+    to_stop_id = parser.stop_id_from_monitoring_ref
+    assert to_stop_id("STIF:StopPoint:Q:900001:") == "IDFM:900001"
+    assert to_stop_id(" STIF:StopPoint:Q:900001") == "IDFM:900001"
+    assert (
+        parser.stop_id_from_monitoring_ref("STIF:StopArea:SP:900010:")
+        == "IDFM:monomodalStopPlace:900010"
+    )
+    for ref in (
+        "STIF:StopPoint:SP:900001:",
+        "STIF:StopArea:Q:900001:",
+        "STIF:StopPoint:Q:abc:",
+        "STIF:StopPoint:Q:٣:",
+        "IDFM:900001",
+    ):
+        assert parser.stop_id_from_monitoring_ref(ref) is None, ref

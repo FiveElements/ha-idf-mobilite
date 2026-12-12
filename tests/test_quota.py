@@ -159,10 +159,8 @@ async def test_diagnostics_include_quota_without_secrets(
     assert "secret" not in text
     assert "0.25" not in text
     [subentry] = diag["entry"]["subentries"]
-    assert subentry["data"][CONF_QUAY_COORDS][QUAY_A] == {
-        "latitude": "**REDACTED**",
-        "longitude": "**REDACTED**",
-    }
+    assert subentry["data"][CONF_QUAY_COORDS] == "**REDACTED**"
+    assert all(stop[CONF_QUAY_COORDS] == "**REDACTED**" for stop in diag["stops"])
     assert diag["quota"]["stop_monitoring"]["snapshot"]["remaining_day"] == 99000
     assert diag["traffic_feed"]["entries"] == 1
     assert diag["traffic_feed"]["last_error"] is None

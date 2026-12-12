@@ -21,6 +21,63 @@ actions:
         dans {{ states('sensor.gare_de_lyon_minutes_avant_depart') }} min
 ```
 
+## Partir à pied à temps
+
+Avec le [blueprint « Alerte de départ IDF »](blueprints.md) rien n'est à
+écrire. À la main, sur l'événement de l'arrêt (`event.<arrêt>_evenements`) :
+
+```yaml
+triggers:
+  - trigger: state
+    entity_id: event.gare_de_lyon_evenements
+    not_from: [unavailable, unknown]
+    not_to: [unavailable, unknown]
+conditions:
+  - condition: template
+    value_template: >
+      {{ trigger.to_state.attributes.event_type == 'time_to_leave' }}
+actions:
+  - action: notify.mobile_app_telephone
+    data:
+      title: Il est temps de partir
+      message: >
+        {{ trigger.to_state.attributes.line }} vers
+        {{ trigger.to_state.attributes.destination }} à
+        {{ trigger.to_state.attributes.departure_time }}
+        ({{ trigger.to_state.attributes.walk_time }} min à pied)
+```
+
+Ou avec un déclencheur horaire sur l'heure de départ conseillée, ici 3 min
+avant :
+
+```yaml
+triggers:
+  - trigger: time
+    at:
+      entity_id: sensor.gare_de_lyon_heure_de_depart_conseillee
+      offset: "-00:03:00"
+```
+
+## Départ supprimé
+
+```yaml
+triggers:
+  - trigger: state
+    entity_id: event.gare_de_lyon_evenements
+    not_from: [unavailable, unknown]
+    not_to: [unavailable, unknown]
+conditions:
+  - condition: template
+    value_template: >
+      {{ trigger.to_state.attributes.event_type == 'departure_cancelled' }}
+actions:
+  - action: notify.mobile_app_telephone
+    data:
+      message: >
+        {{ trigger.to_state.attributes.line }} vers
+        {{ trigger.to_state.attributes.destination }} supprimé
+```
+
 ## Alerte perturbation
 
 ```yaml
@@ -55,6 +112,42 @@ actions:
   - action: homeassistant.update_entity
     target:
       entity_id: sensor.gare_de_lyon_prochain_depart
+```
+
+## Couper un arrêt la nuit
+
+Économiser le quota : couper l'interrogation de 23 h à 6 h.
+
+```yaml
+triggers:
+  - trigger: time
+    at: "23:00:00"
+    id: "off"
+  - trigger: time
+    at: "06:00:00"
+    id: "on"
+actions:
+  - action: "switch.turn_{{ trigger.id }}"
+    target:
+      entity_id: switch.gare_de_lyon_interrogation
+```
+
+## Prochains départs dans un script
+
+```yaml
+actions:
+  - action: idf_mobilite.get_departures
+    data:
+      device_id: 0123456789abcdef0123456789abcdef
+      lines: [RER A]
+      limit: 3
+    response_variable: reponse
+  - action: notify.mobile_app_telephone
+    data:
+      message: >
+        {% for d in reponse.stops[0].departures %}
+        {{ d.line_label }} {{ d.destination }} dans {{ d.minutes }} min
+        {% endfor %}
 ```
 
 ## Tableau de bord

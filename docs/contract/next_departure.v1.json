@@ -80,7 +80,7 @@
     },
     "polling": {
       "type": "boolean",
-      "description": "v0.2.0. False when automatic polling is off (polled by automations only)."
+      "description": "v0.2.0. False when automatic polling is off, or the stop's polling switch is off."
     },
     "next_poll": {
       "type": [
@@ -89,6 +89,49 @@
       ],
       "format": "date-time",
       "description": "v0.2.0. Next scheduled poll of the stop, null when polling is off."
+    },
+    "walk": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": true,
+      "description": "v0.2.0. Walk from the stop's origin zone to its nearest quay; null when walking is off. Never a coordinate.",
+      "properties": {
+        "minutes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Walking time in minutes, rounded up."
+        },
+        "distance_m": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Walking distance in metres, rounded to 10 m."
+        },
+        "margin": {
+          "type": "integer",
+          "description": "Minutes added to the walk."
+        },
+        "warn_before": {
+          "type": "integer",
+          "description": "Minutes of warning before the leaving time."
+        },
+        "source": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "estimate",
+            "manual",
+            null
+          ]
+        }
+      }
     }
   },
   "$defs": {
@@ -281,6 +324,14 @@
             "null"
           ],
           "description": "v0.2.0. Status as the operator sent it."
+        },
+        "leave_at": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time",
+          "description": "v0.2.0. When to leave the origin zone to catch this departure (UTC, whole minute); null when walking is off or unknown."
         }
       }
     },
@@ -515,7 +566,8 @@
           "line_label": "T9",
           "mode": "tram",
           "color": "#CF009E",
-          "text_color": "#FFFFFF"
+          "text_color": "#FFFFFF",
+          "leave_at": "2026-12-12T07:54:00+00:00"
         },
         {
           "line_ref": "STIF:Line::C09002:",
@@ -547,7 +599,8 @@
           "line_label": "999",
           "mode": "bus",
           "color": "#82C8E6",
-          "text_color": "#000000"
+          "text_color": "#000000",
+          "leave_at": null
         },
         {
           "line_ref": "STIF:Line::C09003:",
@@ -581,7 +634,8 @@
           "line_label": "RER Z",
           "mode": "rail",
           "color": "#FFBE00",
-          "text_color": "#000000"
+          "text_color": "#000000",
+          "leave_at": "2026-12-12T08:02:00+00:00"
         }
       ],
       "messages": [
@@ -647,7 +701,14 @@
       "errors": [],
       "traffic_status": "stop",
       "polling": true,
-      "next_poll": "2026-12-12T08:01:00+00:00"
+      "next_poll": "2026-12-12T08:01:00+00:00",
+      "walk": {
+        "minutes": 8,
+        "distance_m": 580,
+        "margin": 2,
+        "warn_before": 5,
+        "source": "estimate"
+      }
     }
   ]
 }

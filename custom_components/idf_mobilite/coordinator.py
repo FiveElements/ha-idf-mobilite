@@ -17,6 +17,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 import logging
+import math
 import random
 from typing import Any, Final
 
@@ -24,6 +25,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.event import async_track_utc_time_change
+from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
@@ -39,21 +41,41 @@ from .api import (
 from .board import first_running, is_gone, is_running, traffic_status
 from .const import (
     CONF_ADAPTIVE_POLLING,
+    CONF_ALERT_LINES,
     CONF_COMMUNE,
+    CONF_DELAY_THRESHOLD,
+    CONF_DETOUR,
     CONF_LINES,
+    CONF_MARGIN,
     CONF_MAX_DEPARTURES,
     CONF_MESSAGE_INTERVAL,
     CONF_MONITORING_REFS,
+    CONF_ORIGIN,
+    CONF_QUAY_COORDS,
     CONF_SCAN_INTERVAL,
     CONF_STOP_LINES,
     CONF_STOP_NAME,
+    CONF_WALK,
+    CONF_WALK_ENABLED,
+    CONF_WALK_MINUTES,
+    CONF_WALK_MODE,
+    CONF_WALK_SPEED,
+    CONF_WARN_BEFORE,
     DEFAULT_ADAPTIVE_POLLING,
+    DEFAULT_DELAY_THRESHOLD,
+    DEFAULT_DETOUR,
+    DEFAULT_MARGIN,
     DEFAULT_MAX_DEPARTURES,
     DEFAULT_MESSAGE_INTERVAL,
+    DEFAULT_ORIGIN,
     DEFAULT_SCAN_INTERVAL,
+    DEFAULT_WALK_SPEED,
+    DEFAULT_WARN_BEFORE,
     DOMAIN,
     SUBENTRY_STOP,
+    WALK_MODE_MANUAL,
 )
+from .events import EventDetector
 from .feed import BulkSnapshot, DisruptionFeed
 from .parser import (
     BULK_MODES,
@@ -64,6 +86,20 @@ from .parser import (
     parse_navitia_line_reports,
     parse_stop_monitoring,
     sort_and_dedupe_departures,
+    stop_id_from_monitoring_ref,
+)
+from .walk import (
+    Coords,
+    Walk,
+    coords_from_stored,
+    estimate,
+    haversine,
+    leave_at,
+    leave_in,
+    manual,
+    next_reachable,
+    rounded_distance,
+    valid_coords,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -73,6 +109,9 @@ _LINE_INFO_TTL = timedelta(hours=24)
 # Open data down: retry later rather than at every poll, each of which could
 # otherwise wait for the 20 s timeout before the board updates.
 _LINE_INFO_RETRY = timedelta(minutes=15)
+# Quays still without coordinates are looked up again once a day.
+_COORDS_RETRY_ABSENT = timedelta(hours=24)
+_STORE_VERSION = 1
 # How long the departures of a failing quay stay on the board after its last
 # good answer. Beyond that the times are guesses, not a timetable.
 STALE_DEPARTURES_MAX_AGE = timedelta(minutes=30)
@@ -98,6 +137,7 @@ _WARMUP_POLLS = 2
 _CATEGORY_RANK = {category: rank for rank, category in enumerate(CATEGORY_ORDER)}
 
 type IdfMobiliteConfigEntry = ConfigEntry[IdfMobiliteRuntime]
+type EventListener = Callable[[str, dict[str, Any]], None]
 
 
 def line_attributes(info: dict[str, Any], line_id: str | None) -> dict[str, Any]:
@@ -140,6 +180,60 @@ def _describe(err: BaseException) -> str:
     return str(err) or type(err).__name__
 
 
+def _int(value: Any, default: int) -> int:
+    """Return an int setting, the default when unusable."""
+    try:
+        return int(value)
+    except TypeError, ValueError:
+        return default
+
+
+def _float(value: Any, default: float) -> float:
+    """Return a float setting, the default when unusable."""
+    try:
+        number = float(value)
+    except TypeError, ValueError:
+        return default
+    return number if math.isfinite(number) and number > 0 else default
+
+
+@dataclass(slots=True)
+class WalkSettings:
+    """How to walk to a stop (section walk of its subentry).
+
+    A subentry without one walks with the defaults: stops added before
+    this setting existed get the walking entities without reconfiguration.
+    """
+
+    enabled: bool = True
+    origin: str = DEFAULT_ORIGIN
+    mode: str = "estimate"
+    walk_minutes: int | None = None
+    speed: float = DEFAULT_WALK_SPEED
+    detour: float = DEFAULT_DETOUR
+    margin: int = DEFAULT_MARGIN
+    warn_before: int = DEFAULT_WARN_BEFORE
+    alert_lines: list[str] = field(default_factory=list)
+
+    @classmethod
+    def from_data(cls, data: Any) -> WalkSettings:
+        """Read the settings of a subentry, defaults for what is missing."""
+        if not isinstance(data, dict):
+            return cls()
+        minutes = _int(data.get(CONF_WALK_MINUTES), 0)
+        return cls(
+            enabled=bool(data.get(CONF_WALK_ENABLED, True)),
+            origin=str(data.get(CONF_ORIGIN) or DEFAULT_ORIGIN),
+            mode=str(data.get(CONF_WALK_MODE) or "estimate"),
+            walk_minutes=minutes if minutes > 0 else None,
+            speed=_float(data.get(CONF_WALK_SPEED), DEFAULT_WALK_SPEED),
+            detour=_float(data.get(CONF_DETOUR), DEFAULT_DETOUR),
+            margin=max(_int(data.get(CONF_MARGIN), DEFAULT_MARGIN), 0),
+            warn_before=max(_int(data.get(CONF_WARN_BEFORE), DEFAULT_WARN_BEFORE), 0),
+            alert_lines=[str(line) for line in data.get(CONF_ALERT_LINES) or []],
+        )
+
+
 @dataclass(slots=True)
 class StopConfig:
     """A monitored stop, read from its subentry."""
@@ -151,6 +245,9 @@ class StopConfig:
     lines: list[str]
     stop_lines: list[str]
     max_departures: int
+    walk: WalkSettings = field(default_factory=WalkSettings)
+    # Never logged nor published: a stop near home says where home is.
+    quay_coords: dict[str, Coords] = field(default_factory=dict, repr=False)
 
     @property
     def watched_lines(self) -> list[str]:
@@ -169,6 +266,14 @@ class StopData:
     errors: list[str] = field(default_factory=list)
     traffic_status: str = "ok"
     next_poll: datetime | None = None
+    # False when the stop's polling switch is off.
+    polling: bool = True
+    # Walk summary (minutes, rounded distance, settings), None when off.
+    walk: dict[str, Any] | None = None
+    # The departure one can still walk to, with its leave_at.
+    reachable: dict[str, Any] | None = None
+    # The messages could not be refreshed: a missing one may still run.
+    messages_failed: bool = False
 
 
 @dataclass(slots=True)
@@ -253,6 +358,22 @@ class DeparturesCoordinator(DataUpdateCoordinator[dict[str, StopData]]):
         # polls every quay; only the timer polls the due ones.
         self._poll_all = False
         self.seen_lines: set[str] = set()
+        # When a poll last ran (idf_mobilite.refresh keeps a cooldown).
+        self.last_poll: datetime | None = None
+        # Stops whose polling switch is off. Read from the store before the
+        # first poll, so a stop switched off costs no request at start.
+        self.polling_off: set[str] = set()
+        self._store: Store[dict[str, list[str]]] = Store(
+            hass, _STORE_VERSION, f"{DOMAIN}.{entry.entry_id}"
+        )
+        # Quay coordinates looked up in open data for stops that have none.
+        self._quay_coords: dict[str, Coords] = {}
+        self._coords_retry_at: datetime | None = None
+        self._detectors: dict[str, EventDetector] = {}
+        self._event_listeners: dict[str, list[EventListener]] = {}
+        self.delay_threshold = int(
+            entry.options.get(CONF_DELAY_THRESHOLD, DEFAULT_DELAY_THRESHOLD)
+        )
 
     @property
     def polling(self) -> bool:
@@ -272,10 +393,65 @@ class DeparturesCoordinator(DataUpdateCoordinator[dict[str, StopData]]):
                 max_departures=int(
                     subentry.data.get(CONF_MAX_DEPARTURES, DEFAULT_MAX_DEPARTURES)
                 ),
+                walk=WalkSettings.from_data(subentry.data.get(CONF_WALK)),
+                quay_coords=_stored_coords(subentry.data.get(CONF_QUAY_COORDS)),
             )
             for subentry in self.config_entry.subentries.values()
             if subentry.subentry_type == SUBENTRY_STOP
         ]
+
+    def active_stops(self) -> list[StopConfig]:
+        """Return the stops whose polling switch is on."""
+        return [
+            stop for stop in self.stops() if stop.subentry_id not in self.polling_off
+        ]
+
+    async def async_set_polling(self, subentry_id: str, on: bool) -> None:
+        """Switch the polling of a stop on or off, and remember it.
+
+        Switched back on, the stop is polled at once: its board may have
+        drained meanwhile.
+        """
+        if on:
+            self.polling_off.discard(subentry_id)
+        else:
+            self.polling_off.add(subentry_id)
+        self._detectors.pop(subentry_id, None)
+        await self._store.async_save({"polling_off": sorted(self.polling_off)})
+        if on:
+            await self.async_request_refresh()
+        elif self.data is not None:
+            self._async_minute_tick(dt_util.utcnow())
+
+    @callback
+    def async_subscribe_events(
+        self, subentry_id: str, listener: EventListener
+    ) -> Callable[[], None]:
+        """Call back with the events of a stop; return the unsubscribe."""
+        listeners = self._event_listeners.setdefault(subentry_id, [])
+        listeners.append(listener)
+
+        @callback
+        def remove() -> None:
+            if listener in listeners:
+                listeners.remove(listener)
+
+        return remove
+
+    def walk_origin(self, origin: str) -> Coords | None:
+        """Return the position of the zone the walk starts from.
+
+        Home falls back on the configured location while zone.home is not
+        set up yet (at start).
+        """
+        state = self.hass.states.get(origin)
+        if state is not None:
+            return valid_coords(
+                state.attributes.get("latitude"), state.attributes.get("longitude")
+            )
+        if origin == DEFAULT_ORIGIN:
+            return valid_coords(self.hass.config.latitude, self.hass.config.longitude)
+        return None
 
     def line_label(self, line_id: str) -> str:
         """Return the signage label of a line, its id when unknown."""
@@ -287,7 +463,7 @@ class DeparturesCoordinator(DataUpdateCoordinator[dict[str, StopData]]):
         A stop entered by id has no line list: it follows what it serves.
         """
         lines: set[str] = set()
-        for stop in self.stops():
+        for stop in self.active_stops():
             lines |= set(stop.watched_lines)
             if not stop.lines:
                 lines |= self._seen_by_stop(stop)
@@ -319,7 +495,18 @@ class DeparturesCoordinator(DataUpdateCoordinator[dict[str, StopData]]):
         await super().async_request_refresh()
 
     async def _async_setup(self) -> None:
-        """Re-render the entities every minute, and on new messages."""
+        """Read the switched-off stops, then follow the clock and the messages.
+
+        Called before the first poll: a stop switched off is never polled.
+        """
+        stored = await self._store.async_load()
+        known = set(self.config_entry.subentries)
+        if isinstance(stored, dict) and isinstance(stored.get("polling_off"), list):
+            self.polling_off = {
+                sid
+                for sid in stored["polling_off"]
+                if isinstance(sid, str) and sid in known
+            }
         self.config_entry.async_on_unload(
             async_track_utc_time_change(self.hass, self._async_minute_tick, second=0)
         )
@@ -336,6 +523,52 @@ class DeparturesCoordinator(DataUpdateCoordinator[dict[str, StopData]]):
         self.async_update_listeners()
 
     @callback
+    def _async_detect_events(
+        self, stop: StopConfig, data: StopData, now: datetime
+    ) -> None:
+        """Compare a stop with its last evaluation and fire what changed.
+
+        A stop switched off fires nothing; switched back on, it takes a new
+        reference first.
+        """
+        if not data.polling:
+            self._detectors.pop(stop.subentry_id, None)
+            return
+        detector = self._detectors.get(stop.subentry_id)
+        if detector is None:
+            detector = self._detectors[stop.subentry_id] = EventDetector(
+                delay_threshold=self.delay_threshold
+            )
+        events = detector.evaluate(
+            data.departures,
+            data.messages,
+            now,
+            messages_failed=data.messages_failed,
+            leave=self._leave_target(data, now),
+        )
+        for event_type, event_data in events:
+            for listener in list(self._event_listeners.get(stop.subentry_id, [])):
+                listener(event_type, event_data)
+
+    @staticmethod
+    def _leave_target(data: StopData, now: datetime) -> dict[str, Any] | None:
+        """Return the departure to walk to, with what the leave events need."""
+        target, walk = data.reachable, data.walk
+        if target is None or walk is None:
+            return None
+        when = parse_datetime(target.get("leave_at"))
+        expected = parse_datetime(target.get("expected"))
+        if when is None or expected is None:
+            return None
+        return {
+            **target,
+            "leave_in": leave_in(when, now),
+            "warn_before": walk["warn_before"],
+            "walk_time": walk["minutes"],
+            "departure_time": dt_util.as_local(expected).strftime("%H:%M"),
+        }
+
+    @callback
     def _async_messages_updated(self) -> None:
         """Attach the new messages to the boards."""
         self._async_minute_tick(dt_util.utcnow())
@@ -344,11 +577,17 @@ class DeparturesCoordinator(DataUpdateCoordinator[dict[str, StopData]]):
         """Poll the quays that are due, then rebuild every stop."""
         now = dt_util.utcnow()
         poll_all, self._poll_all = self._poll_all, False
-        stops = self.stops()
-        refs = sorted({ref for stop in stops for ref in stop.monitoring_refs})
+        all_stops = self.stops()
+        known = {ref for stop in all_stops for ref in stop.monitoring_refs}
         for ref in list(self._quays):
-            if ref not in refs:
+            if ref not in known:
                 del self._quays[ref]
+        # A stop switched off is not polled; its board drains from the cache.
+        # A quay shared with a stop still on is polled for that one.
+        stops = [stop for stop in all_stops if stop.subentry_id not in self.polling_off]
+        refs = sorted({ref for stop in stops for ref in stop.monitoring_refs})
+        if refs:
+            self.last_poll = now
         due = [
             ref
             for ref in refs
@@ -379,8 +618,43 @@ class DeparturesCoordinator(DataUpdateCoordinator[dict[str, StopData]]):
             if dep["line_id"]
         }
         await self._async_update_line_info(self.seen_lines | self.message_lines(), now)
+        await self._async_update_stop_coords(all_stops, now)
         self._schedule_next(refs, now)
         return self._build_all(now)
+
+    async def _async_update_stop_coords(
+        self, stops: list[StopConfig], now: datetime
+    ) -> None:
+        """Look up the quays that have no coordinates, in open data.
+
+        Stops added before the coordinates were kept, or entered by id, have
+        none. Open data needs no key and costs no PRIM quota; a failure is
+        retried after _LINE_INFO_RETRY, a quay still unknown the next day.
+        """
+        missing = {
+            stop_id: ref
+            for stop in stops
+            if stop.walk.enabled
+            for ref in stop.monitoring_refs
+            if ref not in stop.quay_coords
+            and ref not in self._quay_coords
+            and (stop_id := stop_id_from_monitoring_ref(ref))
+        }
+        if not missing or (
+            self._coords_retry_at is not None and now < self._coords_retry_at
+        ):
+            return
+        try:
+            found = await self.opendata.stop_coordinates(sorted(missing))
+        except PrimError as err:
+            _LOGGER.debug("Stop coordinates unavailable: %s", err)
+            self._coords_retry_at = now + _LINE_INFO_RETRY
+            return
+        for stop_id, coords in found.items():
+            self._quay_coords[missing[stop_id]] = coords
+        self._coords_retry_at = (
+            now + _COORDS_RETRY_ABSENT if set(missing) - found.keys() else None
+        )
 
     def _quay(self, ref: str) -> _QuayState:
         """Return the polling state of a quay, created on first use."""
@@ -483,41 +757,109 @@ class DeparturesCoordinator(DataUpdateCoordinator[dict[str, StopData]]):
         return board
 
     def _stop_departures(
-        self, stop: StopConfig, now: datetime
+        self, stop: StopConfig, now: datetime, walks: dict[str, Walk] | None = None
     ) -> tuple[list[dict[str, Any]], datetime | None]:
         """Merge the quays of a stop: the departures not yet gone.
 
         A quay that failed keeps the departures of its last good answer for
         STALE_DEPARTURES_MAX_AGE: one failed poll must not blank a board.
-        last_update is the oldest answer shown.
+        last_update is the oldest answer shown. Each departure gets the
+        leave_at of the quay it was polled from (copies: the boards are
+        shared between polls).
         """
         merged: list[dict[str, Any]] = []
         fetched: list[datetime] = []
+        margin = stop.walk.margin * 60
         for ref in stop.monitoring_refs:
             board = self._usable_board(ref, now)
             if board is None:
                 continue
             fetched.append(board.fetched)
-            merged.extend(dep for dep in board.departures if not is_gone(dep, now))
+            walk = (walks or {}).get(ref)
+            for dep in board.departures:
+                if is_gone(dep, now):
+                    continue
+                expected = parse_datetime(dep["expected"])
+                merged.append(
+                    {
+                        **dep,
+                        "leave_at": leave_at(expected, walk.seconds, margin).isoformat()
+                        if walk is not None and expected is not None
+                        else None,
+                    }
+                )
         if stop.lines:
             merged = [dep for dep in merged if dep["line_id"] in stop.lines]
         departures = sort_and_dedupe_departures(merged)[: stop.max_departures]
         return departures, min(fetched, default=None)
 
     def _build_all(self, now: datetime) -> dict[str, StopData]:
-        """Build what every stop publishes, from the caches only."""
+        """Build what every stop publishes, from the caches only.
+
+        Then compare each stop with its last evaluation: the events of a
+        poll, of new messages and of the clock (time to leave) all come
+        from here.
+        """
+        result: dict[str, StopData] = {}
+        for stop in self.stops():
+            data = result[stop.subentry_id] = self._build_stop_data(stop, now)
+            self._async_detect_events(stop, data, now)
+        return result
+
+    def _walks(self, stop: StopConfig, errors: list[str]) -> dict[str, Walk] | None:
+        """Return the walk to each quay of a stop, None when walking is off.
+
+        The coordinates stay here: only minutes and a rounded distance leave
+        this method, and no error names a zone or a position.
+        """
+        settings = stop.walk
+        if not settings.enabled:
+            return None
+        origin = self.walk_origin(settings.origin)
+        walks: dict[str, Walk] = {}
+        for ref in stop.monitoring_refs:
+            target = stop.quay_coords.get(ref) or self._quay_coords.get(ref)
+            distance = (
+                haversine(origin, target)
+                if origin is not None and target is not None
+                else None
+            )
+            if settings.mode == WALK_MODE_MANUAL and settings.walk_minutes:
+                walks[ref] = manual(settings.walk_minutes, distance, settings.detour)
+            elif distance is not None:
+                walks[ref] = estimate(distance, settings.speed, settings.detour)
+        if settings.mode != WALK_MODE_MANUAL or not settings.walk_minutes:
+            if origin is None:
+                errors.append("walk: origin unavailable")
+            elif not walks:
+                errors.append("walk: stop coordinates unknown")
+        return walks
+
+    @staticmethod
+    def _walk_summary(
+        stop: StopConfig, walks: dict[str, Walk] | None
+    ) -> dict[str, Any] | None:
+        """Return what is published of the walk: the nearest quay's."""
+        if walks is None:
+            return None
+        nearest = min(walks.values(), key=lambda walk: walk.seconds, default=None)
         return {
-            stop.subentry_id: self._build_stop_data(stop, now) for stop in self.stops()
+            "minutes": math.ceil(nearest.seconds / 60) if nearest else None,
+            "distance_m": rounded_distance(nearest.distance) if nearest else None,
+            "margin": stop.walk.margin,
+            "warn_before": stop.walk.warn_before,
+            "source": nearest.source if nearest else None,
         }
 
     def _build_stop_data(self, stop: StopConfig, now: datetime) -> StopData:
         """Attach line data, messages and statuses to the board of a stop."""
-        departures, last_update = self._stop_departures(stop, now)
         stop_errors = [
             f"{ref}: {state.error}"
             for ref in stop.monitoring_refs
             if (state := self._quays.get(ref)) and state.error
         ]
+        walks = self._walks(stop, stop_errors)
+        departures, last_update = self._stop_departures(stop, now, walks)
         departures = [
             {
                 **dep,
@@ -531,6 +873,8 @@ class DeparturesCoordinator(DataUpdateCoordinator[dict[str, StopData]]):
         }
         messages, message_errors = self._stop_messages(stop, line_ids, now)
         stop_errors.extend(message_errors)
+        walk = self._walk_summary(stop, walks)
+        polling = stop.subentry_id not in self.polling_off
         lines = sorted(
             (
                 {
@@ -556,7 +900,13 @@ class DeparturesCoordinator(DataUpdateCoordinator[dict[str, StopData]]):
             last_update=last_update,
             errors=stop_errors,
             traffic_status=traffic_status(messages),
-            next_poll=min(dues, default=None) if self.polling else None,
+            next_poll=min(dues, default=None) if self.polling and polling else None,
+            polling=polling,
+            walk=walk,
+            reachable=next_reachable(departures, now, stop.walk.alert_lines)
+            if walk is not None
+            else None,
+            messages_failed=bool(message_errors),
         )
 
     def _stop_messages(
@@ -769,3 +1119,14 @@ def setup_runtime(
     return IdfMobiliteRuntime(
         departures=departures, messages=messages, quota=client.quota, feed=feed
     )
+
+
+def _stored_coords(value: Any) -> dict[str, Coords]:
+    """Return the quay coordinates stored in a subentry, the valid ones."""
+    if not isinstance(value, dict):
+        return {}
+    return {
+        ref: coords
+        for ref, raw in value.items()
+        if isinstance(ref, str) and (coords := coords_from_stored(raw)) is not None
+    }

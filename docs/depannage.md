@@ -22,6 +22,23 @@ Certains arrêts ne publient pas de temps réel à toute heure (nuit, ligne non
 équipée). L'état est alors `unknown` et `departures` est vide. Vérifier
 l'identifiant du quai dans les diagnostics (`monitoring_refs`).
 
+## Pas d'heure de départ à pied
+
+Les entités de marche sont `unknown` et `errors` de « Prochain départ »
+l'explique :
+
+- `walk: origin unavailable` : la zone de départ n'existe pas ou n'a pas de
+  coordonnées (zone supprimée, renommée). Choisir une autre zone dans la
+  reconfiguration de l'arrêt.
+- `walk: stop coordinates unknown` : l'open data IDFM ne donne pas la position
+  des quais (arrêt saisi par un identifiant inconnu du jeu `arrets-lignes`),
+  ou n'a pas répondu (réessai 15 min plus tard). La méthode « Fixe » ne demande
+  aucune coordonnée.
+
+« Prochain départ atteignable » est aussi `unknown` quand aucun passage n'est
+encore attrapable à pied (tous trop proches, ou hors des « Lignes pour les
+alertes »).
+
 ## Quotas
 
 Les capteurs de l'appareil « API PRIM » donnent le quota restant du jour par
@@ -65,7 +82,12 @@ est masquée, mais les noms d'arrêts y figurent.
 
 ## Limites connues
 
-- Pas de calcul d'itinéraire : l'intégration affiche les passages à un arrêt.
+- Pas de calcul d'itinéraire : l'intégration affiche les passages à un arrêt,
+  et le temps de marche est une estimation à vol d'oiseau corrigée d'un
+  facteur de détour (ou un temps fixe saisi).
+- Origine du trajet à pied : une zone, pas une personne qui se déplace.
+- Après un redémarrage, un événement `leave_soon` en cours n'est pas réémis
+  (l'état courant sert de référence).
 - Les messages trafic concernent une ligne ou un arrêt suivi, pas un quai précis.
 - Le compte à rebours des entités est recalculé chaque minute ; les cartes le
   recalculent côté navigateur à la seconde.

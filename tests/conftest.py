@@ -20,6 +20,7 @@ from custom_components.idf_mobilite.const import (
     CONF_LINES,
     CONF_MAX_DEPARTURES,
     CONF_MONITORING_REFS,
+    CONF_QUAY_COORDS,
     CONF_STOP_LINES,
     CONF_STOP_NAME,
     DOMAIN,
@@ -108,6 +109,19 @@ STOP_ROWS: list[dict[str, Any]] = [
         # Synthetic coordinates, nowhere near anyone.
         "pointgeo": {"lat": 0.25, "lon": 0.5},
     },
+]
+
+
+# Quays of the stop area 900010 (open data "arrets"), synthetic.
+ZONE_QUAYS: list[dict[str, Any]] = [
+    {
+        "arrid": "900011",
+        "arrname": "Gare Démo",
+        "arrtype": "metro",
+        "arrgeopoint": {"lat": 0.003, "lon": 0.001},
+    },
+    {"arrid": "900012", "arrname": "Gare Démo", "arrtype": "metro"},
+    {"arrid": 'IDFM:1") or (1=1', "arrname": "Malicious"},
 ]
 
 
@@ -335,6 +349,7 @@ class FakeServers:
                     "general-message",
                     "line_reports",
                     "arrets-lignes",
+                    "arrets",
                     "referentiel-des-lignes",
                 )
                 if name in path
@@ -366,6 +381,8 @@ class FakeServers:
             return 200, self.feed
         if resource == "arrets-lignes":
             return 200, {"results": STOP_ROWS}
+        if resource == "arrets":
+            return 200, {"results": ZONE_QUAYS}
         wanted = call.params["where"]
         return 200, {"results": [row for lid, row in LINES.items() if lid in wanted]}
 
@@ -486,6 +503,16 @@ def servers() -> Generator[FakeServers]:
         yield fake
 
 
+# Home of the synthetic tests: 444.78 m south of quay A as the crow flies,
+# 578 m on foot (detour 1.3), 7 min 43 s at 4.5 km/h.
+HOME = (0.0, 0.002)
+
+
+async def set_home(hass: HomeAssistant) -> None:
+    """Put Home at the synthetic origin."""
+    await hass.config.async_update(latitude=HOME[0], longitude=HOME[1])
+
+
 def stop_subentry(**data: Any) -> ConfigSubentryData:
     """Return the subentry of the synthetic stop."""
     return ConfigSubentryData(
@@ -496,6 +523,11 @@ def stop_subentry(**data: Any) -> ConfigSubentryData:
             CONF_STOP_LINES: [LINE_BUS, LINE_TRAM],
             CONF_LINES: [],
             CONF_MAX_DEPARTURES: 10,
+            # Synthetic positions near (0, 0): nowhere anyone lives.
+            CONF_QUAY_COORDS: {
+                QUAY_A: {"latitude": 0.004, "longitude": 0.002},
+                QUAY_B: {"latitude": 0.0, "longitude": 0.008},
+            },
             **data,
         },
         subentry_type=SUBENTRY_STOP,
@@ -520,6 +552,7 @@ async def loaded(
     hass: HomeAssistant, servers: FakeServers, entry: MockConfigEntry
 ) -> AsyncIterator[MockConfigEntry]:
     """Set up the integration with the fake servers."""
+    await set_home(hass)
     entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()

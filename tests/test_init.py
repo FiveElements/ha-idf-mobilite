@@ -79,6 +79,15 @@ async def test_setup_creates_device_and_entities(
         "traffic_messages",
         "last_update",
         "disruption",
+        "events",
+        "polling",
+        # Walking is on by default, for stops added before it existed too.
+        "walk_distance",
+        "walk_time",
+        "next_reachable_departure",
+        "leave_at",
+        "leave_in",
+        "time_to_leave",
     }
     # The quota sensors belong to the entry (the API key), not to a stop.
     assert {e.translation_key for e in entities if e.config_subentry_id is None} == {

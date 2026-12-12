@@ -7,8 +7,11 @@ the documented shape (the Lovelace cards index these fields blindly); the
 network-wide feed (disruptions_bulk) gives messages with the same keys as
 the other sources. The board helpers (board.py) never raise on what the
 parser returns. monitoring_ref_from_stop_id either raises ValueError or
-returns a SIRI reference ending with a colon. parser.py and board.py are
-loaded by path: no Home Assistant is needed.
+returns a SIRI reference ending with a colon. The walk helpers
+(walk.py) read any open data row without raising and only return
+positions within bounds; the event detector (events.py) never raises on
+what the parser returns. These modules are loaded by path: no Home
+Assistant is needed.
 
 Random bytes rarely make a SIRI answer, so half the inputs are built from
 the real structure instead (visits, messages, Navitia line reports, the
@@ -43,6 +46,8 @@ def _load(name: str, filename: str) -> Any:
 with atheris.instrument_imports():
     parser = _load("idf_parser", "parser.py")
     board = _load("idf_board", "board.py")
+    walk = _load("idf_walk", "walk.py")
+    events = _load("idf_events", "events.py")
 
 NOW = datetime(2026, 12, 12, 10, 0, tzinfo=UTC)
 DEPARTURE_KEYS = {
@@ -316,6 +321,34 @@ def _check_feed(feed: object, now: datetime) -> None:
     assert board.traffic_status(messages) in board.TRAFFIC_STATUSES
 
 
+def _check_walk(fdp: atheris.FuzzedDataProvider, departures: list[dict]) -> None:
+    """Assert the walk helpers accept any row and any board."""
+    row = _record(fdp, ("pointgeo", "arrgeopoint", "stop_lat", "stop_lon"))
+    if fdp.ConsumeBool():
+        row["pointgeo"] = {"lat": _leaf(fdp), "lon": _leaf(fdp)}
+    coords = walk.coords_from_row(row)
+    if coords is not None:
+        assert abs(coords[0]) <= 90 and abs(coords[1]) <= 180, coords
+        assert coords != (0.0, 0.0)
+    stored = walk.coords_from_stored(_leaf(fdp))
+    assert stored is None or (abs(stored[0]) <= 90 and abs(stored[1]) <= 180)
+    board_with_leave = [
+        {**dep, "leave_at": dep["expected"], "running": board.is_running(dep)}
+        for dep in departures
+    ]
+    target = walk.next_reachable(board_with_leave, NOW, ())
+    assert target is None or target["leave_at"] is not None
+
+
+def _check_events(departures: list[dict], messages: list[dict]) -> None:
+    """Assert the event detector accepts what the parsers return."""
+    detector = events.EventDetector()
+    for _ in range(2):
+        for kind, data in detector.evaluate(departures, messages, NOW):
+            assert kind in events.EVENT_TYPES
+            assert isinstance(data, dict)
+
+
 def test_one_input(data: bytes) -> None:
     """Check the properties for one input."""
     fdp = atheris.FuzzedDataProvider(data)
@@ -342,7 +375,9 @@ def test_one_input(data: bytes) -> None:
     for dep in parsed:
         _check_departure(dep)
     _check_board(parsed)
+    _check_walk(fdp, parsed)
     _check_feed(feed, now)
+    _check_events(parsed, parser.parse_general_messages(general, now, None))
     for line_id in (None, "C01742"):
         for msg in parser.parse_general_messages(general, now, line_id):
             _check_message(msg)

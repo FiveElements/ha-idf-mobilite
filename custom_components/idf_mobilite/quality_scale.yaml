@@ -1,11 +1,11 @@
 rules:
   # Bronze
   action-setup:
-    status: exempt
-    comment: The integration registers no action.
+    status: done
+    comment: get_departures and refresh are registered in async_setup, so they exist (and answer a translated error) before any entry loads.
   appropriate-polling:
     status: done
-    comment: Departures every 60 s by default (30-900 s), stretched up to 15 min when the next departure is far away (adaptive option) and to the daily quota; traffic messages come from one network-wide feed per instance every 5 min (120-3600 s); system options can disable polling and homeassistant.update_entity refreshes on demand.
+    comment: Departures every 60 s by default (30-900 s), stretched up to 15 min when the next departure is far away (adaptive option) and to the daily quota; traffic messages come from one network-wide feed per instance every 5 min (120-3600 s); system options can disable polling and homeassistant.update_entity refreshes on demand; entities are re-rendered every minute from the cache with no request, and a polling switch per stop stops its requests.
   brands:
     status: done
     comment: Brand images ship in custom_components/idf_mobilite/brand/ and icon.png at the repository root is the HACS listing.
@@ -16,14 +16,14 @@ rules:
     status: exempt
     comment: No PyPI dependency; the PRIM and open data clients (api.py) are part of the integration and use aiohttp from Home Assistant.
   docs-actions:
-    status: exempt
-    comment: The integration registers no action.
+    status: done
+    comment: docs/actions.md describes both actions, their fields, responses and quota guards.
   docs-high-level-description: done
   docs-installation-instructions: done
   docs-removal-instructions: done
   entity-event-setup:
-    status: exempt
-    comment: Entities only read the coordinator; they subscribe to nothing.
+    status: done
+    comment: The event entity subscribes to its stop's events in async_added_to_hass and unsubscribes through async_on_remove.
   entity-unique-id: done
   has-entity-name: done
   runtime-data: done
@@ -33,8 +33,8 @@ rules:
 
   # Silver
   action-exceptions:
-    status: exempt
-    comment: The integration registers no action.
+    status: done
+    comment: Unknown device, unloaded entry, cooldown and quota pause raise translated ServiceValidationError.
   config-entry-unloading: done
   docs-configuration-parameters: done
   docs-installation-parameters: done
@@ -64,7 +64,7 @@ rules:
   dynamic-devices: done
   entity-category:
     status: done
-    comment: The last poll and quota sensors are diagnostic; the rest is primary data of a stop.
+    comment: The last poll and quota sensors are diagnostic, the polling switch is configuration; the rest is primary data of a stop.
   entity-device-class: done
   entity-disabled-by-default:
     status: done
@@ -74,7 +74,7 @@ rules:
   icon-translations: done
   reconfiguration-flow:
     status: done
-    comment: The entry reconfigures its API key; each stop subentry reconfigures its name, line filter and number of departures.
+    comment: The entry reconfigures its API key; each stop subentry reconfigures its name, line filter, number of departures and walk.
   repair-issues:
     status: done
     comment: quota_low and quota_exhausted tell the user the PRIM daily quota is short or spent; a rejected key goes through reauthentication.
