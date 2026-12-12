@@ -10,13 +10,24 @@ from homeassistant.const import CONF_API_KEY
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 
-from .const import CONF_QUAY_COORDS, CONTRACT_VERSION
+from .const import CONF_QUAY_COORDS, CONF_WALK_MINUTES, CONTRACT_VERSION
 from .coordinator import IdfMobiliteConfigEntry
 
 # A stop near home says where home is: its coordinates, and the walking
-# distance to it, stay out of reports. The origin zone's id stays: it helps
-# support and locates nothing.
-TO_REDACT = {CONF_API_KEY, CONF_QUAY_COORDS, "latitude", "longitude", "distance_m"}
+# distance and time to it, stay out of reports; so do whether someone is
+# home and when the stops were asked for (a routine). The origin zone's id
+# stays: it helps support and locates nothing.
+TO_REDACT = {
+    CONF_API_KEY,
+    CONF_QUAY_COORDS,
+    CONF_WALK_MINUTES,
+    "latitude",
+    "longitude",
+    "distance_m",
+    "minutes",
+    "present",
+    "explicit_at",
+}
 
 
 async def async_get_config_entry_diagnostics(
@@ -73,10 +84,11 @@ async def async_get_config_entry_diagnostics(
         },
         "traffic_feed": runtime.feed.diagnostics(),
         "quota": runtime.quota.as_dict(),
+        "sync": runtime.sync.diagnostics(),
         # Levels, intervals and counters; signals as booleans. Never the
         # habits histogram nor the number of people in a zone.
         "collector": {
             **departures.collector.as_dict(),
-            "signals": runtime.demand.diagnostics(),
+            "signals": async_redact_data(runtime.demand.diagnostics(), TO_REDACT),
         },
     }

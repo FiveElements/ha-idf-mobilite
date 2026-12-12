@@ -57,6 +57,9 @@ class _Member:
     # None: the entry has no stop polled, it does not ask for the feed.
     interval: timedelta | None
     refused_until: datetime | None = None
+    # False while the entry's sync is off: its key downloads nothing, not
+    # even for another entry.
+    active: bool = True
 
 
 class DisruptionFeed:
@@ -83,6 +86,12 @@ class DisruptionFeed:
         if member is not None:
             member.interval = interval
 
+    def set_active(self, entry_id: str, active: bool) -> None:
+        """Lend an entry's key to the feed or not (situational sync)."""
+        member = self._members.get(entry_id)
+        if member is not None:
+            member.active = active
+
     def unregister(self, entry_id: str) -> bool:
         """Stop sharing with an entry; return True when none is left."""
         self._members.pop(entry_id, None)
@@ -99,11 +108,12 @@ class DisruptionFeed:
         return self._snapshot
 
     def _usable(self, now: datetime) -> list[_Member]:
-        """Return the members whose key is not refused the feed."""
+        """Return the active members whose key is not refused the feed."""
         return [
             member
             for member in self._members.values()
-            if member.refused_until is None or member.refused_until <= now
+            if member.active
+            and (member.refused_until is None or member.refused_until <= now)
         ]
 
     def interval(self, now: datetime) -> timedelta:
@@ -111,7 +121,7 @@ class DisruptionFeed:
         intervals = [
             member.interval
             for member in self._members.values()
-            if member.interval is not None
+            if member.interval is not None and member.active
         ]
         if not intervals:
             return BULK_MAX_AGE
@@ -148,7 +158,9 @@ class DisruptionFeed:
         refused it: right after a restart, a feed that is merely late must
         not send one Navitia request per line in a burst.
         """
-        if self.fresh(now) is not None or not self._members:
+        if self.fresh(now) is not None or not any(
+            member.active for member in self._members.values()
+        ):
             return False
         if not self._usable(now):
             return True
@@ -223,6 +235,7 @@ class DisruptionFeed:
         now = self._last_attempt
         return {
             "entries": len(self._members),
+            "active_entries": sum(1 for m in self._members.values() if m.active),
             "refused_entries": sum(
                 1
                 for member in self._members.values()

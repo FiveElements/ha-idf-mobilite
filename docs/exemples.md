@@ -93,28 +93,37 @@ actions:
         {{ state_attr('binary_sensor.gare_de_lyon_perturbation', 'titles') | join(' · ') }}
 ```
 
-## Relevés à la demande
+## Synchroniser le matin en semaine
 
-L'interrogation automatique étant désactivée (voir
-[Configuration](configuration.md#piloter-les-releves-par-automatisation)),
-relever les départs toutes les minutes en semaine de 7 h à 9 h seulement (la
-[collecte intelligente](#actualiser-pendant-les-trajets-sans-automatisation)
-fait la même chose sans automatisation) :
+Ne rien demander à PRIM en dehors des trajets : la
+[synchronisation](configuration.md#synchronisation-situationnelle) est
+désactivée (liste « Synchronisation » de l'appareil « API PRIM » sur
+« Désactivée »), puis une automatisation l'active de 7 h 15 à 9 h en semaine.
+Elle se désactive seule à 9 h. Le blueprint
+[Synchro trajet IDF](blueprints.md#synchro-trajet-idf) fait la même chose.
 
 ```yaml
 triggers:
-  - trigger: time_pattern
-    minutes: "/1"
+  - trigger: time
+    at: "07:15:00"
+  # Redémarrage pendant la plage : la synchronisation reprend.
+  - trigger: homeassistant
+    event: start
 conditions:
   - condition: time
-    after: "07:00:00"
+    after: "07:15:00"
     before: "09:00:00"
     weekday: [mon, tue, wed, thu, fri]
 actions:
-  - action: homeassistant.update_entity
-    target:
-      entity_id: sensor.gare_de_lyon_prochain_depart
+  - action: idf_mobilite.activate
+    data:
+      config_entry_id: 0123456789abcdef0123456789abcdef
+      until: "09:00"
 ```
+
+Synchroniser à la demande, par exemple depuis un bouton de tableau de bord : le
+bouton « Activer la synchronisation » de l'appareil « API PRIM » synchronise
+pour la « Durée de synchronisation » réglée (90 min par défaut).
 
 ## Couper un arrêt la nuit
 
@@ -136,7 +145,7 @@ actions:
 
 ## Actualiser pendant les trajets, sans automatisation
 
-Plutôt que de couper l'interrogation et de relever par automatisation, donner à
+Avec la synchronisation permanente, plutôt que de relever par automatisation, donner à
 l'arrêt une **entité de demande** (section « Collecte intelligente » de l'arrêt,
 voir [Configuration](configuration.md#collecte-intelligente)), par exemple un
 planning `schedule.trajets_du_matin` actif de 7 h à 9 h en semaine : l'arrêt est

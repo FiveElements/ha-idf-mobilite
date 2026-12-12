@@ -7,7 +7,7 @@ from typing import Any
 
 from homeassistant.const import CONF_API_KEY, Platform
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import config_validation as cv, issue_registry as ir
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.typing import ConfigType
@@ -22,16 +22,21 @@ from .const import (
     DEFAULT_LEARNING,
     DEFAULT_MESSAGE_INTERVAL,
     DOMAIN,
+    ISSUE_COLLECTOR_MIGRATION,
 )
 from .coordinator import IdfMobiliteConfigEntry, setup_runtime
 from .demand import DemandTracker
 from .feed import DATA_FEED, DisruptionFeed
 from .issues import QuotaIssues
 from .services import async_setup_services
+from .sync import SyncController
 
 PLATFORMS: list[Platform] = [
     Platform.BINARY_SENSOR,
+    Platform.BUTTON,
     Platform.EVENT,
+    Platform.NUMBER,
+    Platform.SELECT,
     Platform.SENSOR,
     Platform.SWITCH,
 ]
@@ -64,10 +69,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: IdfMobiliteConfigEntry) 
     await runtime.demand.async_start()
     issues = QuotaIssues(hass, entry.entry_id, client.quota)
     entry.async_on_unload(issues.async_start())
+    # Read before the first refresh: a sync off costs no request at start.
+    runtime.sync = SyncController(hass, entry, runtime)
+    await runtime.sync.async_load()
 
     await runtime.departures.async_config_entry_first_refresh()
-    # Messages are secondary: a failure here never blocks the setup.
-    await runtime.messages.async_refresh()
+    if runtime.sync.active:
+        # Messages are secondary: a failure here never blocks the setup.
+        await runtime.messages.async_refresh()
     entry.runtime_data = runtime
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
@@ -129,10 +138,13 @@ async def async_migrate_entry(
 async def async_remove_entry(
     hass: HomeAssistant, entry: IdfMobiliteConfigEntry
 ) -> None:
-    """Forget what the entry stored: switches, boards, habits."""
+    """Forget what the entry stored: switches, boards, habits, sync."""
     for key in (
         f"{DOMAIN}.{entry.entry_id}",
         f"{DOMAIN}.{entry.entry_id}.collector",
         f"{DOMAIN}.{entry.entry_id}.habits",
+        f"{DOMAIN}.{entry.entry_id}.sync",
     ):
         await Store[dict[str, Any]](hass, 1, key).async_remove()
+    # Its fix would only find the entry gone.
+    ir.async_delete_issue(hass, DOMAIN, f"{ISSUE_COLLECTOR_MIGRATION}_{entry.entry_id}")

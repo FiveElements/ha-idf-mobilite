@@ -438,7 +438,9 @@
               "switch": "Polling off",
               "idle": "Sleeping (nobody around)",
               "quota": "PRIM quota tight",
-              "manual": "Periodic polling disabled"
+              "manual": "Periodic polling disabled",
+              "sync": "Sync active",
+              "sync_off": "Sync off"
             }
           },
           "interval": {
@@ -469,6 +471,9 @@
       "requests_saved_today": {
         "name": "Requests saved today",
         "unit_of_measurement": "requests"
+      },
+      "sync_until": {
+        "name": "Sync end"
       }
     },
     "binary_sensor": {
@@ -511,6 +516,26 @@
       "polling": {
         "name": "Polling"
       }
+    },
+    "select": {
+      "sync_mode": {
+        "name": "Sync",
+        "state": {
+          "off": "Off",
+          "on": "Always on",
+          "timed": "For a while"
+        }
+      }
+    },
+    "number": {
+      "sync_duration": {
+        "name": "Sync duration"
+      }
+    },
+    "button": {
+      "sync_activate": {
+        "name": "Start sync"
+      }
     }
   },
   "services": {
@@ -542,11 +567,11 @@
     },
     "refresh": {
       "name": "Refresh",
-      "description": "Polls the departures now (and, optionally, the traffic messages). Refused within 20 s of a poll or while PRIM asks to wait.",
+      "description": "Polls the departures now (and, optionally, the traffic messages). Refused within 20 s of a poll, while PRIM asks to wait or while the sync is off; fails when PRIM does not answer.",
       "fields": {
         "config_entry_id": {
           "name": "API key",
-          "description": "Entry to refresh; empty for every entry."
+          "description": "Entry to refresh; empty for every entry. Not with Stops."
         },
         "include_messages": {
           "name": "Traffic messages too",
@@ -554,13 +579,13 @@
         },
         "device_id": {
           "name": "Stops",
-          "description": "Only these stops (which get “hot” for a few minutes). Empty: every stop of the entry."
+          "description": "Only these stops (which get “hot” for a few minutes). Empty: every stop of the entry. Not with API key."
         }
       }
     },
     "watch": {
       "name": "Watch a stop",
-      "description": "Refreshes the chosen stops often for the given time (for instance when a trip starts). 0 cancels.",
+      "description": "Refreshes the chosen stops often for the given time (for instance when a trip starts). A sync that is off is turned on for that long. With periodic polling disabled: a single poll. 0 cancels.",
       "fields": {
         "device_id": {
           "name": "Stops",
@@ -579,6 +604,46 @@
         "device_id": {
           "name": "Stops",
           "description": "Empty: every stop."
+        }
+      }
+    },
+    "activate": {
+      "name": "Start sync",
+      "description": "Turns the sync of an API key on: for good (no duration nor end), for a duration or until a time, after which it turns off on its own.",
+      "fields": {
+        "config_entry_id": {
+          "name": "API key",
+          "description": "Entry to turn on; empty for every entry. Not with Devices."
+        },
+        "device_id": {
+          "name": "Devices",
+          "description": "Stops (their key is turned on and they are watched until the same end) or the “PRIM API” device. Not with API key."
+        },
+        "duration": {
+          "name": "Duration",
+          "description": "Minutes of sync, 1 to 1440. Not with Until."
+        },
+        "until": {
+          "name": "Until",
+          "description": "End time (09:00) or ISO date and time, within 24 h. A time already past is refused. Not with Duration."
+        },
+        "extend": {
+          "name": "Only extend",
+          "description": "On: never shortens a later end nor replaces a sync that is on for good. Off: replaces the current state."
+        }
+      }
+    },
+    "deactivate": {
+      "name": "Stop sync",
+      "description": "Turns the sync of an API key off: no PRIM nor open data request until it is turned on again.",
+      "fields": {
+        "config_entry_id": {
+          "name": "API key",
+          "description": "Entry to turn off; empty for every entry. Not with Devices."
+        },
+        "device_id": {
+          "name": "Devices",
+          "description": "Stops or “PRIM API” device whose key is turned off. Not with API key."
         }
       }
     }
@@ -604,6 +669,21 @@
     },
     "refresh_too_soon": {
       "message": "Last poll less than {seconds} s ago: try again later."
+    },
+    "sync_disabled": {
+      "message": "The sync of this key is off: turn it on (idf_mobilite.activate, or the “Sync” select) before refreshing."
+    },
+    "sync_until_past": {
+      "message": "The end time {until} has already passed."
+    },
+    "sync_until_invalid": {
+      "message": "Unreadable end time: {until}. Expected 09:00, 09:00:00 or an ISO date and time."
+    },
+    "sync_until_too_far": {
+      "message": "The sync cannot last more than {hours} h: turn it on for good instead."
+    },
+    "refresh_failed": {
+      "message": "The refresh failed: {error}"
     }
   },
   "issues": {
@@ -620,8 +700,20 @@
       "fix_flow": {
         "step": {
           "init": {
+            "title": "Leave disabled polling",
+            "description": "Periodic polling is disabled and an automation refreshes the stops (about {observed} polls a day). Two ways out: the situational sync (nothing is polled until it is turned on, for good or for a while) or the smart collection (frequent polls during your trips, spaced out the rest of the time).",
+            "menu_options": {
+              "sync": "Situational sync (best for occasional use)",
+              "smart": "Smart collection"
+            }
+          },
+          "sync": {
+            "title": "Switch to the situational sync",
+            "description": "The sync starts off: no request at the restart. Turn it on with the “Start sync” button of the PRIM API device, the idf_mobilite.activate action or the “Trip sync” blueprint. Once confirmed, turn off your refresh automation yourself."
+          },
+          "smart": {
             "title": "Switch to smart collection",
-            "description": "Periodic polling is disabled and an automation refreshes the stops (about {observed} requests a day). Smart collection polls often during your trips and spaces out the rest of the time. Once confirmed, turn off your automation yourself: while it runs, each of its calls only refreshes the stop it targets.",
+            "description": "Periodic polling is disabled and an automation refreshes the stops. Smart collection polls often during your trips and spaces out the rest of the time. Once confirmed, turn off your automation yourself: while it runs, each of its calls only refreshes the stop it targets.",
             "data": {
               "collection_mode": "Collection",
               "default_presence_zone": "Default presence zone"

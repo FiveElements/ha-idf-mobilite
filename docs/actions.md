@@ -1,6 +1,6 @@
 # Actions
 
-L'intégration enregistre quatre actions, utilisables dans les automatisations,
+L'intégration enregistre six actions, utilisables dans les automatisations,
 les scripts et *Outils de développement → Actions*.
 
 ## `idf_mobilite.get_departures`
@@ -28,6 +28,8 @@ Réponse :
       "contract_version": 1,
       "last_update": "2026-12-12T07:58:00+00:00",
       "polling": true,
+      "sync_mode": "timed",
+      "sync_until": "2026-12-12T09:00:00+00:00",
       "traffic_status": "ok",
       "walk": {"minutes": 8, "distance_m": 580, "margin": 2, "warn_before": 5, "source": "estimate"},
       "departures": [
@@ -42,6 +44,8 @@ Réponse :
 
 Les départs ont les clés de l'attribut [`departures`](entites.md#departures),
 plus `minutes` (minutes entières avant le départ, au moment de l'appel).
+`sync_mode` et `sync_until` donnent l'état de la
+[synchronisation](configuration.md#synchronisation-situationnelle) de la clé.
 
 Erreurs : un appareil qui n'est pas un arrêt de l'intégration (l'appareil « API
 PRIM » compris) ou une entrée non chargée lèvent une erreur de validation
@@ -73,7 +77,7 @@ Relève tout de suite les départs de tous les quais des arrêts actifs (un appe
 | Champ | Requis | Défaut | Rôle |
 | --- | --- | --- | --- |
 | `config_entry_id` | non | toutes les entrées chargées | Entrée (clé API) à actualiser. |
-| `device_id` | non | | Arrêt(s) à relever, eux seuls ; ils deviennent chauds quelques minutes (voir [Collecte intelligente](configuration.md#collecte-intelligente)). |
+| `device_id` | non | | Arrêt(s) à relever, eux seuls ; ils deviennent chauds quelques minutes (voir [Collecte intelligente](configuration.md#collecte-intelligente)). Exclusif avec `config_entry_id`. |
 | `include_messages` | non | `false` | Relit aussi l'info trafic ; le flux réseau partagé n'est retéléchargé que s'il est dû. |
 
 Garde-fous de quota, sous forme d'erreurs traduites :
@@ -82,7 +86,14 @@ Garde-fous de quota, sous forme d'erreurs traduites :
   une automatisation en boucle ne peut pas dépasser trois relevés par minute.
   Avec `device_id`, un quai relevé il y a moins de 20 s est simplement sauté ;
 - pendant une **pause demandée par PRIM** (réponse 429 sur les départs) :
-  refusé (`rate_limited`), avec l'heure de reprise.
+  refusé (`rate_limited`), avec l'heure de reprise ;
+- [synchronisation](configuration.md#synchronisation-situationnelle)
+  **désactivée** : refusé (`sync_disabled`), sans aucune requête.
+
+Un relevé qui échoue (clé refusée, quota, PRIM en panne sur un quai) lève
+l'erreur `refresh_failed` avec la cause : une automatisation le voit, au lieu
+d'un succès silencieux. Sans aucune entrée chargée, l'action échoue
+(`entry_not_loaded`).
 
 Un arrêt dont l'[interrupteur d'interrogation](configuration.md#couper-linterrogation-dun-arret)
 est coupé n'est pas relevé.
@@ -100,7 +111,11 @@ entre deux relevés d'un quai et du quota).
 | `minutes` | non | 30 | Durée, de 1 à 240 min ; `0` annule une surveillance en cours. |
 
 Une nouvelle surveillance ne raccourcit pas une surveillance plus longue déjà
-en cours. Elle compte aussi pour l'[apprentissage des habitudes](configuration.md#habitudes).
+en cours. Un arrêt dont l'interrupteur d'interrogation est coupé n'est pas
+relevé. Si la [synchronisation](configuration.md#synchronisation-situationnelle)
+de la clé est désactivée, surveiller l'arrêt la synchronise pour la durée
+demandée, puis elle se désactive de nouveau. Avec l'interrogation désactivée
+dans les options système, la surveillance se limite à un relevé immédiat. Elle compte aussi pour l'[apprentissage des habitudes](configuration.md#habitudes).
 
 ```yaml
 actions:
@@ -110,10 +125,46 @@ actions:
       minutes: 20
 ```
 
+## `idf_mobilite.activate`
+
+Active la [synchronisation](configuration.md#synchronisation-situationnelle)
+d'une clé : pour de bon, pour une durée ou jusqu'à une heure.
+
+| Champ | Requis | Défaut | Rôle |
+| --- | --- | --- | --- |
+| `config_entry_id` | non | toutes les entrées chargées | Entrée (clé API) à synchroniser. |
+| `device_id` | non | | Arrêt(s) (leur clé est synchronisée et ils sont [surveillés](#idf_mobilitewatch) jusqu'à la fin) ou appareil « API PRIM ». Exclusif avec `config_entry_id`. |
+| `duration` | non | | Durée en minutes, de 1 à 1 440. Exclusif avec `until`. |
+| `until` | non | | Heure de fin : `09:00` (aujourd'hui, dans le fuseau de Home Assistant) ou date et heure ISO 8601, dans les 24 h. |
+| `extend` | non | `true` | Ne raccourcit pas une synchronisation qui finit plus tard et ne rétrograde pas une synchronisation permanente. `false` : l'heure de fin donnée s'applique telle quelle. |
+
+Sans `duration` ni `until`, la synchronisation devient **permanente**. Une
+heure de fin passée (`sync_until_past`), à plus de 24 h
+(`sync_until_too_far`) ou illisible (`sync_until_invalid`) est refusée.
+
+```yaml
+actions:
+  - action: idf_mobilite.activate
+    data:
+      config_entry_id: 0123456789abcdef0123456789abcdef
+      until: "09:00"
+```
+
+## `idf_mobilite.deactivate`
+
+Désactive la synchronisation : plus aucune requête PRIM ni open data pour la
+clé, jusqu'à la prochaine activation.
+
+| Champ | Requis | Défaut | Rôle |
+| --- | --- | --- | --- |
+| `config_entry_id` | non | toutes les entrées chargées | Entrée (clé API) à désactiver. |
+| `device_id` | non | | Arrêt(s) ou appareil « API PRIM » dont la clé est désactivée. Exclusif avec `config_entry_id`. |
+
 ## `idf_mobilite.reset_learning`
 
 Efface les [habitudes apprises](configuration.md#habitudes) des arrêts donnés,
-ou de tous les arrêts sans `device_id`. Aucune requête.
+ou de tous les arrêts sans `device_id`. Aucune requête. Réservée aux
+administrateurs.
 
 | Champ | Requis | Défaut | Rôle |
 | --- | --- | --- | --- |

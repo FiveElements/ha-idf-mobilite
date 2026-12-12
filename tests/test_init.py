@@ -99,6 +99,11 @@ async def test_setup_creates_device_and_entities(
         "quota_disruptions_bulk",
         "requests_today",
         "requests_saved_today",
+        # Situational sync.
+        "sync_mode",
+        "sync_duration",
+        "sync_activate",
+        "sync_until",
     }
 
 

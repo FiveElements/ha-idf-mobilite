@@ -68,7 +68,7 @@ L'entité `event.<arrêt>_evenements` émet :
 | `departure_cancelled` | un départ de l'heure à venir est supprimé, une fois par course | `journey_ref`, `line_id`, `line`, `destination`, `platform`, `aimed`, `expected` |
 | `departure_delayed` | un départ de l'heure à venir atteint le seuil de retard, puis chaque palier suivant | idem + `delay`, `previous_delay` |
 | `leave_soon` | l'heure de départ conseillée d'un passage est à « Avertissement » minutes ou moins, une fois par passage | idem + `departure`, `departure_time` (HH:MM locale), `leave_at`, `leave_in`, `walk_time` |
-| `time_to_leave` | l'heure de départ conseillée d'un passage est atteinte, une fois par passage | idem |
+| `time_to_leave` | l'heure de départ conseillée d'un passage est atteinte, une fois par passage | idem + `late`, `warned` |
 
 `leave_soon` et `time_to_leave` sont émis pour **chaque passage à venir** qui a
 une heure de départ conseillée (`departures[].leave_at`), pas seulement pour le
@@ -81,7 +81,18 @@ gardent leur sens : le prochain passage atteignable.
 
 Rien n'est émis au premier relevé, ni après un redémarrage ou un rechargement :
 l'état courant sert de référence. Un arrêt dont l'interrogation est coupée
-n'émet rien. Le seuil de retard se règle dans les [options](configuration.md#options).
+n'émet rien, ni une clé dont la [synchronisation](configuration.md#synchronisation-situationnelle)
+est désactivée. À la reprise de la synchronisation, les événements attendent
+des départs et une info trafic relevés depuis la reprise : une perturbation
+commencée entre-temps est annoncée, un départ passé entre-temps ne l'est pas.
+Les départs relevés il y a plus de 5 min n'émettent rien.
+
+`time_to_leave` porte deux indicateurs. `late` (`true`) : l'heure conseillée
+est passée entre deux relevés alors que `leave_soon` avait été émis ; le
+départ lui-même est encore à venir, `time_to_leave` est émis en rattrapage
+avec `leave_in` à 0. `warned` : `leave_soon` a déjà été émis pour ce passage ;
+`false` quand le passage est apparu directement à son heure de départ, ce qui
+permet à une alerte réglée en avance de ne pas le manquer. Le seuil de retard se règle dans les [options](configuration.md#options).
 
 Chaque événement est aussi émis sur le bus sous le type `idf_mobilite_event`,
 avec `device_id`, `entity_id` et `event_type` : c'est ce qu'utilisent les
@@ -100,9 +111,19 @@ jour, en requêtes (catégorie diagnostic) :
 | Requêtes PRIM aujourd'hui | oui | `by_api`, `by_reason` |
 | Requêtes économisées aujourd'hui | oui | `baseline`, `saved_percent` |
 
+Il porte aussi les entités de la
+[synchronisation situationnelle](configuration.md#synchronisation-situationnelle) :
+
+| Entité | État |
+| --- | --- |
+| `select.api_prim_synchronisation` | `off` (Désactivée), `on` (Permanente), `timed` (Pour une durée) |
+| `number.api_prim_duree_de_synchronisation` (configuration) | durée du bouton, en minutes (5 à 720, 90 par défaut) |
+| `button.api_prim_activer_la_synchronisation` | synchronise pour cette durée |
+| `sensor.api_prim_fin_de_synchronisation` | horodatage de fin d'une synchronisation pour une durée, inconnu sinon |
+
 Ils se mettent à jour au plus une fois par minute, d'après les en-têtes
 `x-ratelimit-*` des réponses PRIM. Les deux compteurs de requêtes repartent de
-zéro à minuit (heure locale) ; « économisées » compare les relevés
+zéro à minuit (heure locale), même sans relevé ; « économisées » compare les relevés
 `stop-monitoring` à ce qu'aurait coûté un relevé fixe de tous les quais à
 l'intervalle Départs (`baseline`).
 
@@ -144,6 +165,13 @@ l'intervalle Départs (`baseline`).
   alors tous les quais de l'entrée, comme avant la collecte intelligente.
 - Au redémarrage, les tableaux de moins de 30 min sont réaffichés sans requête
   (fraîcheur `restored`).
+- [Synchronisation](configuration.md#synchronisation-situationnelle)
+  désactivée : aucune requête PRIM ni open data, redémarrage et rechargement
+  compris ; les départs connus restent affichés jusqu'à ce qu'ils soient
+  passés.
+- Info trafic : quand le flux réseau n'a pas été relu depuis plus de 30 min
+  alors que la synchronisation est active, `errors` contient
+  `disruptions_bulk: stale`.
 
 ## `departures`
 
@@ -214,9 +242,13 @@ l'arrêt est suspendu), `next_poll` (heure du prochain relevé prévu), `walk`
 (`null` sans trajet à pied) et, pour la
 [collecte intelligente](configuration.md#collecte-intelligente) :
 `interest` (`hot`, `warm`, `cold`, `suspended`, `manual`),
-`interest_reason`, `poll_interval` (secondes, `null` sans relevé
+`interest_reason` (dont `sync` pour une synchronisation pour une durée et
+`sync_off` pour une synchronisation désactivée), `poll_interval` (secondes, `null` sans relevé
 périodique), `freshness` (`fresh`, `recent`, `stale`, `restored`, `none`)
-et `data_age` (secondes depuis le plus ancien relevé affiché). Les cartes
+et `data_age` (secondes depuis le plus ancien relevé affiché). Pour la
+[synchronisation](configuration.md#synchronisation-situationnelle), toujours
+présents : `sync_mode` (`off`, `on` ou `timed`) et `sync_until` (ISO 8601
+avec fuseau pour `timed`, `null` sinon). Les cartes
 peuvent s'en servir pour signaler des données anciennes ; elles n'ont rien à
 appeler pour autant. `walk` :
 

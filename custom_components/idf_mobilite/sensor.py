@@ -33,10 +33,12 @@ from .const import (
     CONF_STOP_NAME,
     CONTRACT_VERSION,
     SUBENTRY_STOP,
+    SYNC_TIMED,
 )
 from .coordinator import DeparturesCoordinator, IdfMobiliteConfigEntry
 from .entity import (
     IdfMobiliteEntity,
+    SyncEntity,
     TrafficEntity,
     WalkEntity,
     api_device_info,
@@ -103,6 +105,7 @@ async def async_setup_entry(
         [
             RequestsTodaySensor(coordinator, entry.entry_id, "requests_today"),
             RequestsSavedSensor(coordinator, entry.entry_id, "requests_saved_today"),
+            SyncUntilSensor(entry.runtime_data.sync, entry.entry_id, "sync_until"),
         ]
     )
 
@@ -179,6 +182,11 @@ class NextDepartureSensor(_NextDepartureEntity, SensorEntity):
             "poll_interval": data.poll_interval if data else None,
             "freshness": data.freshness if data else "none",
             "data_age": data.data_age if data else None,
+            # Situational sync (additions to contract v1): always there.
+            "sync_mode": self.coordinator.sync_mode,
+            "sync_until": self.coordinator.sync_until.isoformat()
+            if self.coordinator.sync_until
+            else None,
         }
 
 
@@ -454,6 +462,17 @@ class RequestsSavedSensor(_RequestsSensor):
             if baseline
             else 0.0,
         }
+
+
+class SyncUntilSensor(SyncEntity, SensorEntity):
+    """End of a timed sync; unknown when the sync is off or on for good."""
+
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+
+    @property
+    def native_value(self) -> datetime | None:
+        """Return when the sync turns off on its own."""
+        return self._sync.until if self._sync.mode == SYNC_TIMED else None
 
 
 class WalkDistanceSensor(WalkEntity, SensorEntity):

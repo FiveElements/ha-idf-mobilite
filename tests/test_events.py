@@ -83,16 +83,87 @@ def test_first_evaluation_is_silent() -> None:
         leave={**_dep(10), "leave_in": 0, "warn_before": 5},
     )
     assert events == []
-    # Nothing replayed at the next evaluation either.
+    # Nothing replayed at the next evaluation either, but the leaving times
+    # were not looked at: the bus to take now is still announced.
+    [(kind, data)] = detector.evaluate(
+        [_dep(5, status="cancelled"), _dep(8, delay=9)],
+        [_msg("gm-1")],
+        NOW,
+        leave={**_dep(10), "leave_in": 0, "warn_before": 5},
+    )
+    assert kind == "time_to_leave"
+    assert data["late"] is False
+
+
+def test_departure_over_an_hour_late_fires_once() -> None:
+    detector = EventDetector()
+    late = _dep(-65, expected=(NOW + timedelta(minutes=5)).isoformat(), delay=70)
+    detector.evaluate([], [], NOW)
+    [(kind, _)] = detector.evaluate([late], [], NOW)
+    assert kind == "departure_delayed"
+    # Its timetable time is more than an hour ago: it is not forgotten while
+    # it is announced, so nothing fires again.
+    for minute in range(1, 5):
+        assert detector.evaluate([late], [], NOW + timedelta(minutes=minute)) == []
+
+
+def test_time_to_leave_owed_after_leave_soon() -> None:
+    detector = EventDetector()
+    target = {**_dep(12), "warn_before": 5, "leave_at": "x", "walk_time": 8}
+    detector.evaluate([], [], NOW)
+    [(kind, _)] = detector.evaluate([], [], NOW, leaves=[{**target, "leave_in": 3}])
+    assert kind == "leave_soon"
+    # Announced two minutes earlier: its leaving time went by between polls.
+    [(kind, data)] = detector.evaluate(
+        [], [], NOW, leaves=[{**target, "leave_in": 0, "late": True}]
+    )
+    assert kind == "time_to_leave"
+    assert data["late"] is True
+    assert data["warned"] is True
+    assert data["leave_in"] == 0
+    assert (
+        detector.evaluate([], [], NOW, leaves=[{**target, "leave_in": 0, "late": True}])
+        == []
+    )
+    # Never warned: a departure out of reach owes nothing.
+    other = {**_dep(14, journey_ref="J2"), "warn_before": 5, "leave_at": "x"}
+    assert (
+        detector.evaluate([], [], NOW, leaves=[{**other, "leave_in": 0, "late": True}])
+        == []
+    )
+
+
+def test_time_to_leave_without_warning() -> None:
+    detector = EventDetector()
+    target = {**_dep(12), "warn_before": 5, "leave_at": "x", "walk_time": 8}
+    detector.evaluate([], [], NOW)
+    # Its warning window went by between two polls: an alert set to warn
+    # ahead learns from warned that nothing warned yet.
+    [(kind, data)] = detector.evaluate([], [], NOW, leaves=[{**target, "leave_in": 0}])
+    assert kind == "time_to_leave"
+    assert data["warned"] is False
+    assert data["late"] is False
+
+
+def test_stale_departures_fire_nothing() -> None:
+    detector = EventDetector()
+    old = (NOW - timedelta(minutes=6)).isoformat()
+    detector.evaluate([], [], NOW)
     assert (
         detector.evaluate(
-            [_dep(5, status="cancelled"), _dep(8, delay=9)],
-            [_msg("gm-1")],
+            [_dep(5, status="cancelled", observed_at=old)],
+            [],
             NOW,
-            leave={**_dep(10), "leave_in": 0, "warn_before": 5},
+            leaves=[{**_dep(9), "observed_at": old, "leave_in": 0, "warn_before": 5}],
         )
         == []
     )
+    # Fresh again: what is true now fires.
+    fresh = NOW.isoformat()
+    [(kind, _)] = detector.evaluate(
+        [_dep(5, status="cancelled", observed_at=fresh)], [], NOW
+    )
+    assert kind == "departure_cancelled"
 
 
 def test_disruptions() -> None:

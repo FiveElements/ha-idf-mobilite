@@ -566,8 +566,11 @@ async def test_migration_issue_and_fix_flow(
     flow = await async_create_fix_flow(hass, issue_id, issue.data)
     flow.hass = hass
     result = await flow.async_step_init()
+    assert result["type"] is FlowResultType.MENU
+    assert result["menu_options"] == ["sync", "smart"]
+    result = await flow.async_step_smart()
     assert result["type"] is FlowResultType.FORM
-    result = await flow.async_step_init(
+    result = await flow.async_step_smart(
         {CONF_COLLECTION_MODE: "economy", CONF_DEFAULT_PRESENCE_ZONE: "zone.home"}
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
@@ -601,7 +604,9 @@ async def test_diagnostics_collector_privacy(
     assert "person." not in text
     collector = diag["collector"]
     signals = collector["signals"]["stops"][subentry_id]
-    assert signals["present"] is True
+    # Whether someone is home, and when the stop was asked for: a routine.
+    assert signals["present"] == "**REDACTED**"
+    assert signals["explicit_at"] == "**REDACTED**"
     assert "presence" not in signals
     assert collector["signals"]["habits"][subentry_id] == {
         "buckets": 1,

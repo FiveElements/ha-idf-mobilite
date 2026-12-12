@@ -425,6 +425,10 @@ class QuotaTracker:
         now = self._clock()
         state = self._apis[error.api]
         if error.daily:
+            if state.daily_blocked and self.blocked_until(error.api) is not None:
+                # The other requests in flight when the quota ran out: one
+                # exhausted quota is one step, not four at once.
+                return
             step = DAILY_BACKOFF[min(state.daily_strikes, len(DAILY_BACKOFF) - 1)]
             state.daily_strikes += 1
             self.block(error.api, now + step, daily=True)
@@ -434,7 +438,9 @@ class QuotaTracker:
             _SECOND_BLOCK_MAX,
         )
         _LOGGER.debug("PRIM %s rate limited for %.0f s", error.api, seconds)
-        self.block(error.api, now + timedelta(seconds=seconds), daily=False)
+        until = now + timedelta(seconds=seconds)
+        current = self.blocked_until(error.api)
+        self.block(error.api, max(until, current) if current else until, daily=False)
 
     def plan(self, api: ApiName, per_hour: float) -> None:
         """Note how many requests per hour the polling of a family plans."""
@@ -492,6 +498,15 @@ class QuotaTracker:
         state = self._apis[api]
         async with state.semaphore:
             await state.bucket.acquire(self._monotonic, self._sleep)
+            # Checked again: a request queued behind the one that got the
+            # 429 must not go out once the family is blocked.
+            if self.blocked_until(api) is not None:
+                raise PrimRateLimitError(
+                    f"{path}: HTTP 429 (blocked)",
+                    api=api,
+                    daily=state.daily_blocked,
+                    local=True,
+                )
             self._sent[api] = self._sent.get(api, 0) + 1
             yield
 

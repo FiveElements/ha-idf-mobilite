@@ -1,6 +1,6 @@
 # Blueprints
 
-Deux blueprints d'automatisation sont livrés dans le dépôt
+Trois blueprints d'automatisation sont livrés dans le dépôt
 (`blueprints/automation/idf_mobilite/`). Ils désignent l'arrêt par son
 **appareil** et s'appuient sur les [événements](entites.md#evenements) de
 l'intégration (type `idf_mobilite_event` sur le bus) : aucun identifiant
@@ -12,7 +12,9 @@ d'entité à recopier, quelle que soit la langue.
 
 Prévient quand il est temps de partir à pied, d'après le temps de marche
 calculé par l'intégration. Le [trajet à pied](configuration.md#trajet-a-pied)
-de l'arrêt doit être activé.
+de l'arrêt doit être activé, et la clé
+[synchronisée](configuration.md#synchronisation-situationnelle) au moment du
+trajet (aucun événement n'est émis quand la synchronisation est désactivée).
 
 | Entrée | Défaut | Rôle |
 | --- | --- | --- |
@@ -33,7 +35,9 @@ lui même si un tram part avant (dans la limite des « Lignes pour les alertes �
 de l'arrêt, quand elles sont choisies). Un retard du même passage ne relance
 pas l'alerte. Avec une avance non nulle, l'alerte part au plus tôt à
 l'« Avertissement » réglé dans l'arrêt (5 min par défaut) : pour une avance de
-10 min, réglez l'avertissement à 10 min ou plus.
+10 min, réglez l'avertissement à 10 min ou plus. Un passage apparu
+directement à son heure de départ (pas de `leave_soon` avant) déclenche quand
+même l'alerte, avec « partez maintenant ».
 
 Autre approche, sans blueprint : un déclencheur horaire sur le capteur « Heure
 de départ conseillée » avec un décalage (voir les [exemples](exemples.md#partir-a-pied-a-temps)).
@@ -50,12 +54,32 @@ l'arrêt, seulement pendant la plage horaire du trajet.
 | Arrêt | | Appareil de l'arrêt. |
 | Ligne surveillée | toutes | Indice (`T9`, `RER Z`) ou identifiant IDFM. |
 | Début / fin de la plage | 06:30 – 09:30 | Plage horaire du trajet. |
+| Synchroniser pendant la plage | non | Active la [synchronisation](configuration.md#synchronisation-situationnelle) de la clé de l'arrêt du début à la fin de la plage (`idf_mobilite.activate`), y compris après un redémarrage pendant la plage. |
 | Jours | tous | Jours où l'alerte est active. |
 | Cibles de notification | aucune | Entités `notify`. |
 | Autres actions | aucune | Actions en plus, avec `title` et `message`. |
 
 Une perturbation qui disparaît pendant une panne de l'info trafic n'est pas
 annoncée comme terminée.
+
+## Synchro trajet IDF
+
+[![Importer le blueprint](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/create-link/?redirect=blueprint_import&blueprint_url=https%3A%2F%2Fraw.githubusercontent.com%2FFiveElements%2Fha-idf-mobilite%2Fmain%2Fblueprints%2Fautomation%2Fidf_mobilite%2Fsynchro_trajet.yaml)
+
+Active la [synchronisation](configuration.md#synchronisation-situationnelle)
+d'une clé pendant la plage horaire d'un trajet ; elle se désactive seule à la
+fin de la plage. Le reste du temps, avec la synchronisation désactivée, aucune
+requête n'est envoyée.
+
+| Entrée | Défaut | Rôle |
+| --- | --- | --- |
+| Clé API | | Entrée de l'intégration à synchroniser. |
+| Arrêts du trajet | aucun | Facultatif : ces arrêts sont aussi [surveillés](actions.md#idf_mobilitewatch) jusqu'à la fin de la plage. |
+| Début / fin de la plage | 07:15 – 09:00 | Plage horaire du trajet. |
+| Jours | du lundi au vendredi | Jours où la plage s'applique. |
+
+Un redémarrage de Home Assistant pendant la plage relance la synchronisation
+jusqu'à la fin de la plage (elle est aussi enregistrée et reprend seule).
 
 ## Installation manuelle
 

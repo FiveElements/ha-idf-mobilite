@@ -71,3 +71,45 @@ reset_learning:
           multiple: true
           filter:
             - integration: idf_mobilite
+
+activate:
+  fields:
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: idf_mobilite
+    device_id:
+      selector:
+        device:
+          multiple: true
+          filter:
+            - integration: idf_mobilite
+    duration:
+      example: 90
+      selector:
+        number:
+          min: 1
+          max: 1440
+          unit_of_measurement: min
+          mode: box
+    until:
+      example: "09:00:00"
+      selector:
+        text:
+    extend:
+      default: true
+      selector:
+        boolean:
+
+deactivate:
+  fields:
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: idf_mobilite
+    device_id:
+      selector:
+        device:
+          multiple: true
+          filter:
+            - integration: idf_mobilite

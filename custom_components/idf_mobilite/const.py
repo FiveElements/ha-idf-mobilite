@@ -108,6 +108,20 @@ DEMAND_DOMAINS: Final = [
 WATCH_MAX_MINUTES: Final = 240
 DEFAULT_WATCH_MINUTES: Final = 30
 ISSUE_COLLECTOR_MIGRATION: Final = "collector_migration"
+
+# Situational sync (sync.py), per entry: off sends no request at all, on is
+# the smart collection, timed is on until a time and then off on its own.
+SYNC_OFF: Final = "off"
+SYNC_ON: Final = "on"
+SYNC_TIMED: Final = "timed"
+SYNC_MODES: Final = [SYNC_OFF, SYNC_ON, SYNC_TIMED]
+# Duration of the button and of the select set to "timed" (number entity).
+DEFAULT_SYNC_DURATION: Final = 90
+SYNC_DURATION_MIN: Final = 5
+SYNC_DURATION_MAX: Final = 720
+SYNC_DURATION_STEP: Final = 5
+# idf_mobilite.activate lasts at most this many minutes (a day).
+ACTIVATE_MAX_MINUTES: Final = 1440
 # Explicit requests over 7 days (on 3 distinct days at least) before the
 # migration to smart collection is proposed.
 MIGRATION_MIN_EXPLICIT: Final = 30

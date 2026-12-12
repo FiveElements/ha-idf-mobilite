@@ -160,6 +160,9 @@ class DemandTracker:
         self.entry.async_on_unload(
             self.hass.bus.async_listen("automation_reloaded", self._async_automations)
         )
+        # The delayed save would otherwise outlive the entry: a removed entry
+        # or turned-off learning would get its habits file back.
+        self.entry.async_on_unload(self._async_flush)
         if self.coordinator.collector.passive:
             return
         ir.async_delete_issue(self.hass, DOMAIN, self.issue_id)
@@ -195,6 +198,11 @@ class DemandTracker:
             if isinstance(sid, str)
         }
 
+    async def _async_flush(self) -> None:
+        """Write the habits now (unload), cancelling the delayed save."""
+        if self.learning:
+            await self._store.async_save(self._dump())
+
     def _dump(self) -> dict[str, Any]:
         """Return the habits as stored."""
         return {"stops": {sid: model.as_dict() for sid, model in self.habits.items()}}
@@ -220,19 +228,27 @@ class DemandTracker:
         if self.coordinator.collector.passive:
             self._check_migration()
 
-    async def async_watch(self, subentry_ids: set[str], minutes: int) -> None:
+    async def async_watch(
+        self, subentry_ids: set[str], minutes: int, until: datetime | None = None
+    ) -> None:
         """Keep some stops hot for a while (idf_mobilite.watch); 0 cancels.
 
         A stop whose last poll is older than its hot interval is polled now,
-        within the cooldown and the quota.
+        within the cooldown and the quota. A stop switched off is neither
+        watched nor polled. In passive mode (polling disabled in the system
+        options) nothing polls on a timer: the watch is one poll.
         """
         now = dt_util.utcnow()
-        if minutes <= 0:
+        if minutes <= 0 and until is None:
             for sid in subentry_ids:
                 self._watch.pop(sid, None)
             await self.coordinator.async_replan()
             return
-        until = now + timedelta(minutes=minutes)
+        subentry_ids = subentry_ids - self.coordinator.polling_off
+        if not subentry_ids or self.coordinator.sync_off:
+            return
+        if until is None:
+            until = now + timedelta(minutes=minutes)
         for sid in subentry_ids:
             current = self._watch.get(sid)
             self._watch[sid] = max(until, current) if current else until

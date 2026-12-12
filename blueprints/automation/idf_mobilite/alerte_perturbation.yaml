@@ -4,6 +4,9 @@ blueprint:
     Prévient au début et à la fin d'une perturbation sur une ligne d'un arrêt
     Île-de-France Mobilités, seulement pendant la plage horaire du trajet
     (événements disruption_started et disruption_ended de l'arrêt).
+    Facultatif : synchroniser la clé API de l'arrêt pendant la plage, pour
+    qu'une synchronisation désactivée le reste du temps relève le trafic
+    pendant le trajet.
   domain: automation
   source_url: https://github.com/FiveElements/ha-idf-mobilite/blob/main/blueprints/automation/idf_mobilite/alerte_perturbation.yaml
   homeassistant:
@@ -34,6 +37,15 @@ blueprint:
       default: "09:30:00"
       selector:
         time: {}
+    sync:
+      name: Synchroniser pendant la plage
+      description: >-
+        Active la synchronisation de la clé API de l'arrêt du début à la fin
+        de la plage (idf_mobilite.activate), y compris après un redémarrage
+        pendant la plage. Inutile si la synchronisation est permanente.
+      default: false
+      selector:
+        boolean: {}
     days:
       name: Jours
       description: Jours où l'alerte est active.
@@ -83,6 +95,12 @@ triggers:
       device_id: !input stop
       event_type: disruption_started
     id: started
+  - trigger: time
+    at: !input after
+    id: window
+  - trigger: homeassistant
+    event: start
+    id: window
   - trigger: event
     event_type: idf_mobilite_event
     event_data:
@@ -93,7 +111,10 @@ triggers:
 variables:
   line: !input line
   notify_targets: !input notify_targets
-  disruption: "{{ trigger.event.data }}"
+  sync: !input sync
+  stop: !input stop
+  before: !input before
+  disruption: "{{ trigger.event.data if trigger.id != 'window' else {} }}"
 
 conditions:
   - condition: time
@@ -102,11 +123,25 @@ conditions:
     weekday: !input days
   - condition: template
     value_template: >-
-      {{ line == ''
+      {{ trigger.id == 'window' or line == ''
          or (line | lower) in (disruption.line_names | map('lower') | list)
          or line in disruption.lines }}
 
 actions:
+  # Start of the window (or a restart during it): the sync, when asked for.
+  - if:
+      - condition: template
+        value_template: "{{ trigger.id == 'window' }}"
+    then:
+      - if:
+          - condition: template
+            value_template: "{{ sync }}"
+        then:
+          - action: idf_mobilite.activate
+            data:
+              device_id: "{{ stop }}"
+              until: "{{ before }}"
+      - stop: Plage ouverte
   - variables:
       lines: "{{ disruption.line_names | join(', ') }}"
       title: >-
