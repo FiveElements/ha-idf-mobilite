@@ -358,7 +358,9 @@ class DemandTracker:
         devices = dr.async_get(self.hass)
         entities = er.async_get(self.hass)
         for sid in self.settings():
-            device = devices.async_get_device(identifiers={(DOMAIN, sid)})
+            device = devices.async_get_device_by_identifier(
+                (DOMAIN, sid), self.entry.entry_id
+            )
             found: set[str] = set()
             if device is not None:
                 found.update(automations_with_device(self.hass, device.id))
