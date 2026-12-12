@@ -191,7 +191,13 @@ so a migrated entry polls exactly as before.
   `perturbation`.
 - **Line reference data**: a line absent from `referentiel-des-lignes` is asked
   again only at the daily refresh; an open data failure is retried after
-  15 min.
+  15 min. The line data and the quay coordinates found in `arrets-lignes` (for
+  quays without `quay_coords`) persist in the `idf_mobilite.<entry_id>.reference`
+  store, read before the first refresh: with the sync off (no request) the
+  lines keep their names and colours and the walk its distance after a
+  reload or a restart. Found coordinates go to that store, never to the
+  subentry (a subentry change reloads the entry); they never reach a log or
+  the diagnostics (counts only).
 - **Open data queries are built from user input** (`search_stops`): quotes and
   backslashes are dropped so the ODSQL literal cannot be closed, and line ids
   are kept only if alphanumeric.

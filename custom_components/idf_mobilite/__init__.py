@@ -24,7 +24,7 @@ from .const import (
     DOMAIN,
     ISSUE_COLLECTOR_MIGRATION,
 )
-from .coordinator import IdfMobiliteConfigEntry, setup_runtime
+from .coordinator import IdfMobiliteConfigEntry, reference_store_key, setup_runtime
 from .demand import DemandTracker
 from .feed import DATA_FEED, DisruptionFeed
 from .issues import QuotaIssues
@@ -138,12 +138,13 @@ async def async_migrate_entry(
 async def async_remove_entry(
     hass: HomeAssistant, entry: IdfMobiliteConfigEntry
 ) -> None:
-    """Forget what the entry stored: switches, boards, habits, sync."""
+    """Forget what the entry stored: switches, boards, habits, sync, reference."""
     for key in (
         f"{DOMAIN}.{entry.entry_id}",
         f"{DOMAIN}.{entry.entry_id}.collector",
         f"{DOMAIN}.{entry.entry_id}.habits",
         f"{DOMAIN}.{entry.entry_id}.sync",
+        reference_store_key(entry.entry_id),
     ):
         await Store[dict[str, Any]](hass, 1, key).async_remove()
     # Its fix would only find the entry gone.
