@@ -126,12 +126,15 @@ async def test_update_entity_never_polls_a_stop_switched_off(
     )
     await hass.async_block_till_done(wait_background_tasks=True)
     [stop_id, _other] = entry.subentries
-    await hass.services.async_call(
-        DOMAIN,
-        "watch",
-        {"device_id": _device(hass, entry, stop_id), "minutes": 30},
-        blocking=True,
-    )
+    # Watching it says why nothing happens, rather than nothing.
+    with pytest.raises(ServiceValidationError) as err:
+        await hass.services.async_call(
+            DOMAIN,
+            "watch",
+            {"device_id": _device(hass, entry, stop_id), "minutes": 30},
+            blocking=True,
+        )
+    assert err.value.translation_key == "stop_polling_off"
     await hass.async_block_till_done(wait_background_tasks=True)
     assert _calls(servers, QUAY_A) == before
     assert hass.states.get(NEXT).attributes["polling"] is False

@@ -231,3 +231,20 @@ async def test_running_flag_no_boarding(
         "8",
         "9",
     )
+
+
+async def test_v060_keys(
+    hass: HomeAssistant, servers: FakeServers, entry: MockConfigEntry
+) -> None:
+    """v0.6.0: system_polling added; traffic_status may be null. No removal."""
+    attrs = await _attributes(hass, servers, entry)
+    assert "system_polling" in SCHEMA["properties"]
+    assert "system_polling" not in SCHEMA["required"]
+    assert attrs["system_polling"] is True
+    for status in (
+        SCHEMA["properties"]["traffic_status"],
+        SCHEMA["$defs"]["line"]["properties"]["traffic_status"],
+    ):
+        assert status["enum"] == ["ok", "info", "warn", "stop", None]
+    # Same closed list as before, plus null.
+    _validator().validate({**attrs, "traffic_status": None})

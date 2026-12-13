@@ -153,6 +153,12 @@ _HEX_COLOR = re.compile(r"[0-9A-Fa-f]{6}")
 _COLLECTOR_STORE_VERSION = 1
 # The collector's store is written at most this often.
 _COLLECTOR_SAVE_DELAY = 120
+# What the event detectors announced (disruptions, cancellations, the leave
+# alerts of the next hours), kept across restarts: Home Assistant restarted
+# while the sync is off must still announce at 7:15 a disruption that
+# started overnight, and not again one announced yesterday.
+_EVENTS_STORE_VERSION = 1
+_EVENTS_SAVE_DELAY = 30
 _CATEGORY_RANK = {category: rank for rank, category in enumerate(CATEGORY_ORDER)}
 
 type IdfMobiliteConfigEntry = ConfigEntry[IdfMobiliteRuntime]
@@ -275,7 +281,8 @@ class StopData:
     lines: list[dict[str, Any]] = field(default_factory=list)
     last_update: datetime | None = None
     errors: list[str] = field(default_factory=list)
-    traffic_status: str = "ok"
+    # None until the stop has a board: "ok" would claim a traffic checked.
+    traffic_status: str | None = "ok"
     next_poll: datetime | None = None
     # False when the stop's polling switch is off.
     polling: bool = True
@@ -417,6 +424,11 @@ class DeparturesCoordinator(DataUpdateCoordinator[dict[str, StopData]]):
         )
         self.reference_saved_at: datetime | None = None
         self._detectors: dict[str, EventDetector] = {}
+        self._events_store: Store[dict[str, Any]] = Store(
+            hass, _EVENTS_STORE_VERSION, f"{DOMAIN}.{entry.entry_id}.events"
+        )
+        # Saved detectors not started yet (the sync is still off).
+        self._stored_events: dict[str, dict[str, Any]] = {}
         self._event_listeners: dict[str, list[EventListener]] = {}
         self.delay_threshold = int(
             entry.options.get(CONF_DELAY_THRESHOLD, DEFAULT_DELAY_THRESHOLD)
@@ -454,7 +466,8 @@ class DeparturesCoordinator(DataUpdateCoordinator[dict[str, StopData]]):
         a quay polled seconds ago is not polled again.
         """
         now = dt_util.utcnow()
-        self._events_resume_at = now
+        if self._events_resume_at is None:
+            self.events_resume(now)
         self.update_interval = self.base_interval
         stops = self.stops()
         self.collector.sync_refs({s.subentry_id: s.monitoring_refs for s in stops})
@@ -467,6 +480,14 @@ class DeparturesCoordinator(DataUpdateCoordinator[dict[str, StopData]]):
             reason=Reason.SYNC,
         )
         await DataUpdateCoordinator.async_request_refresh(self)
+
+    def events_resume(self, now: datetime) -> None:
+        """Hold the events back until a poll and the messages after now.
+
+        Set by the sync before it asks for the messages again: whatever the
+        debouncer does, no event fires from data older than the resumption.
+        """
+        self._events_resume_at = now
 
     @property
     def polling(self) -> bool:
@@ -519,6 +540,8 @@ class DeparturesCoordinator(DataUpdateCoordinator[dict[str, StopData]]):
         else:
             self.polling_off.add(subentry_id)
         self._detectors.pop(subentry_id, None)
+        if self._stored_events.pop(subentry_id, None) is not None or not on:
+            self._events_store.async_delay_save(self._events_dump, _EVENTS_SAVE_DELAY)
         await self._store.async_save({"polling_off": sorted(self.polling_off)})
         if on and not self.sync_off:
             refs = [
@@ -688,6 +711,16 @@ class DeparturesCoordinator(DataUpdateCoordinator[dict[str, StopData]]):
                 if isinstance(sid, str) and sid in known
             }
         self._restore_reference(await self._reference_store.async_load())
+        stored_events = await self._events_store.async_load()
+        stops_events = (
+            stored_events.get("stops") if isinstance(stored_events, dict) else None
+        )
+        if isinstance(stops_events, dict):
+            self._stored_events = {
+                sid: raw
+                for sid, raw in stops_events.items()
+                if sid in known and isinstance(raw, dict)
+            }
         # Boards of before the restart: shown at once, polled on their own
         # schedule rather than all together.
         self.collector.sync_refs(
@@ -705,6 +738,7 @@ class DeparturesCoordinator(DataUpdateCoordinator[dict[str, StopData]]):
                 " request"
             )
         self.config_entry.async_on_unload(self._async_save_collector)
+        self.config_entry.async_on_unload(self._async_save_events)
         self.config_entry.async_on_unload(
             async_track_utc_time_change(self.hass, self._async_minute_tick, second=0)
         )
@@ -744,7 +778,23 @@ class DeparturesCoordinator(DataUpdateCoordinator[dict[str, StopData]]):
         if stop.subentry_id in self.polling_off:
             self._detectors.pop(stop.subentry_id, None)
             return
+        if self.messages.data is None:
+            # The messages are read right after the first poll: compared
+            # before, every disruption running would look new a minute
+            # later (or, for a detector restored, ended at once).
+            return
+        detector = self._detectors.get(stop.subentry_id)
         if self.sync_off:
+            # Frozen, but an alert already warned still gets its
+            # time_to_leave, from the cache while it is fresh: no request.
+            if detector is not None:
+                self._fire(
+                    stop,
+                    detector.owed_leaves(
+                        self._leave_targets(data, now, stop.walk.alert_lines), now
+                    ),
+                )
+                self._save_events_if_changed()
             return
         if self._events_resume_at is not None:
             resumed = self._events_resume_at
@@ -756,11 +806,14 @@ class DeparturesCoordinator(DataUpdateCoordinator[dict[str, StopData]]):
             ):
                 return
             self._events_resume_at = None
-        detector = self._detectors.get(stop.subentry_id)
         if detector is None:
-            detector = self._detectors[stop.subentry_id] = EventDetector(
-                delay_threshold=self.delay_threshold
-            )
+            # From what it announced before a restart when it was saved:
+            # what started meanwhile fires, what was announced does not.
+            detector = self._detectors[stop.subentry_id] = EventDetector.restore(
+                self._stored_events.pop(stop.subentry_id, None),
+                now,
+                delay_threshold=self.delay_threshold,
+            ) or EventDetector(delay_threshold=self.delay_threshold)
         events = detector.evaluate(
             data.departures,
             data.messages,
@@ -768,9 +821,38 @@ class DeparturesCoordinator(DataUpdateCoordinator[dict[str, StopData]]):
             messages_failed=data.messages_failed,
             leaves=self._leave_targets(data, now, stop.walk.alert_lines),
         )
+        self._fire(stop, events)
+        self._save_events_if_changed()
+
+    @callback
+    def _fire(self, stop: StopConfig, events: list[tuple[str, dict[str, Any]]]) -> None:
+        """Hand the events of a stop to its listeners."""
         for event_type, event_data in events:
             for listener in list(self._event_listeners.get(stop.subentry_id, [])):
                 listener(event_type, event_data)
+
+    def _save_events_if_changed(self) -> None:
+        """Save what the detectors announced, when something changed."""
+        if any(detector.changed for detector in self._detectors.values()):
+            self._events_store.async_delay_save(self._events_dump, _EVENTS_SAVE_DELAY)
+
+    def _events_dump(self) -> dict[str, Any]:
+        """Return the events store: every detector, and those not started."""
+        now = dt_util.utcnow()
+        return {
+            "stops": {
+                **self._stored_events,
+                **{
+                    sid: detector.dump(now)
+                    for sid, detector in self._detectors.items()
+                    if sid not in self.polling_off
+                },
+            }
+        }
+
+    async def _async_save_events(self) -> None:
+        """Write the events store now (unload)."""
+        await self._events_store.async_save(self._events_dump())
 
     @staticmethod
     def _leave_targets(
@@ -1020,9 +1102,9 @@ class DeparturesCoordinator(DataUpdateCoordinator[dict[str, StopData]]):
         lines = stored.get("lines")
         if isinstance(lines, dict):
             self.line_info = {
-                line_id: dict(info)
-                for line_id, info in lines.items()
-                if isinstance(line_id, str) and isinstance(info, dict)
+                line_id: info
+                for line_id, raw in lines.items()
+                if isinstance(line_id, str) and (info := _stored_line(raw)) is not None
             }
         absent = stored.get("absent")
         if isinstance(absent, list):
@@ -1348,7 +1430,9 @@ class DeparturesCoordinator(DataUpdateCoordinator[dict[str, StopData]]):
                     **self._line_attributes(line_id),
                     "traffic_status": traffic_status(
                         [msg for msg in messages if line_id in msg["lines"]]
-                    ),
+                    )
+                    if last_update is not None
+                    else None,
                 }
                 for line_id in line_ids
             ),
@@ -1360,7 +1444,10 @@ class DeparturesCoordinator(DataUpdateCoordinator[dict[str, StopData]]):
             lines=lines,
             last_update=last_update,
             errors=stop_errors,
-            traffic_status=traffic_status(messages),
+            # Never polled (or every answer too old): unknown, not "ok".
+            traffic_status=traffic_status(messages)
+            if last_update is not None
+            else None,
             next_poll=next_poll if self.polling and polling else None,
             polling=polling,
             walk=walk,
@@ -1666,6 +1753,41 @@ def _stored_time(value: Any) -> datetime | None:
     except ValueError:
         return None
     return dt_util.as_utc(parsed) if parsed.tzinfo is not None else None
+
+
+# The keys of the line reference data the integration reads.
+_LINE_KEYS = frozenset(
+    {
+        "id_line",
+        "name_line",
+        "shortname_line",
+        "shortname_groupoflines",
+        "transportmode",
+        "networkname",
+        "operatorname",
+        "colourweb_hexa",
+        "textcolourweb_hexa",
+    }
+)
+
+
+def _stored_line(value: Any) -> dict[str, str] | None:
+    """Return a stored line of the reference data, None when malformed.
+
+    Only the keys read here, each a string (or null, dropped): a store
+    edited by hand or from another version must not put a list where a
+    colour is expected.
+    """
+    if not isinstance(value, dict):
+        return None
+    line: dict[str, str] = {}
+    for key, item in value.items():
+        if key not in _LINE_KEYS or item is None:
+            continue
+        if not isinstance(item, str):
+            return None
+        line[key] = item
+    return line
 
 
 def _stored_coords(value: Any) -> dict[str, Coords]:

@@ -141,12 +141,13 @@ async def _validate_api_key(hass: HomeAssistant, api_key: str) -> dict[str, str]
 
 
 async def _line_labels(
-    hass: HomeAssistant, entry: ConfigEntry, line_ids: list[str]
+    hass: HomeAssistant, entry: ConfigEntry, line_ids: list[str], *, ask: bool = True
 ) -> dict[str, str]:
     """Return the signage label of each line, its id when none is known.
 
     From the running coordinator when it knows the line, else from the open
-    data reference; a failure there only costs the labels.
+    data reference (unless ask is False: the sync is off); a failure there
+    only costs the labels.
     """
     labels: dict[str, str] = {}
     runtime = getattr(entry, "runtime_data", None)
@@ -158,7 +159,7 @@ async def _line_labels(
             if line_id in coordinator.line_info
         }
     missing = [line_id for line_id in line_ids if line_id not in labels]
-    if missing:
+    if missing and ask:
         try:
             rows = await OpenDataClient(async_get_clientsession(hass)).lines_info(
                 missing
@@ -670,6 +671,17 @@ class StopSubentryFlow(ConfigSubentryFlow):
             errors=errors,
         )
 
+    def _sync_off(self) -> bool:
+        """Return True while the entry's sync is off: no request to send.
+
+        Then the flow sends only the open data search by name the user
+        types (documented): no stop-monitoring probe, no lookup of lines,
+        quays or coordinates. The coordinator fills those in once the sync
+        is back on.
+        """
+        runtime = getattr(self._get_entry(), "runtime_data", None)
+        return isinstance(runtime, IdfMobiliteRuntime) and not runtime.sync.active
+
     def _client(self) -> PrimClient:
         """Return a PRIM client with the entry's key.
 
@@ -703,7 +715,17 @@ class StopSubentryFlow(ConfigSubentryFlow):
         operators answer per quay) is replaced by its quays when one of them
         has departures; at night nothing is replaced. A failure only leaves
         the lists empty; the coordinator then follows the lines it sees.
+        With the sync off nothing is asked: the stop is saved as entered.
         """
+        if self._sync_off():
+            return {
+                "name": query,
+                "commune": "",
+                "refs": {ref: ref},
+                "lines": {},
+                "modes": set(),
+                "coords": {},
+            }
         client = self._client()
         departures = await self._async_probe(client, ref) or []
         refs: dict[str, str] = {ref: ref}
@@ -909,7 +931,9 @@ class StopSubentryFlow(ConfigSubentryFlow):
             if not errors:
                 coords = dict(data.get(CONF_QUAY_COORDS) or {})
                 refs = list(data.get(CONF_MONITORING_REFS, []))
-                if missing := [ref for ref in refs if ref not in coords]:
+                if not self._sync_off() and (
+                    missing := [ref for ref in refs if ref not in coords]
+                ):
                     # Stops added before the coordinates were kept, or by id:
                     # saved now, with the reload the reconfiguration does.
                     coords.update(await _async_quay_coords(self.hass, missing))
@@ -930,7 +954,9 @@ class StopSubentryFlow(ConfigSubentryFlow):
                 )
 
         line_ids = sorted({*data.get(CONF_STOP_LINES, []), *data.get(CONF_LINES, [])})
-        labels = await _line_labels(self.hass, self._get_entry(), line_ids)
+        labels = await _line_labels(
+            self.hass, self._get_entry(), line_ids, ask=not self._sync_off()
+        )
         line_options = [
             SelectOptionDict(value=line_id, label=labels[line_id])
             for line_id in sorted(line_ids, key=lambda lid: labels[lid])

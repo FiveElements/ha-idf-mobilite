@@ -20,6 +20,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from datetime import datetime, timedelta
 import logging
+import os
 from typing import Any, Final
 
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
@@ -29,6 +30,7 @@ from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from .const import (
+    ACTIVATE_MAX_MINUTES,
     DEFAULT_SYNC_DURATION,
     DOMAIN,
     SYNC_DURATION_MAX,
@@ -58,14 +60,23 @@ def _duration(value: Any) -> int:
 
 
 def _until(value: Any) -> datetime | None:
-    """Parse a stored end, None when unusable (no offset: unusable)."""
+    """Parse a stored end, None when unusable.
+
+    Unusable: no offset, or further than any activation can reach (a store
+    edited by hand must not keep the sync on until 9999).
+    """
     if not isinstance(value, str):
         return None
     try:
         parsed = datetime.fromisoformat(value)
     except ValueError:
         return None
-    return dt_util.as_utc(parsed) if parsed.tzinfo is not None else None
+    if parsed.tzinfo is None:
+        return None
+    until = dt_util.as_utc(parsed)
+    if until > dt_util.utcnow() + timedelta(minutes=ACTIVATE_MAX_MINUTES):
+        return None
+    return until
 
 
 class SyncController:
@@ -96,20 +107,31 @@ class SyncController:
     async def async_load(self) -> None:
         """Read the stored state; before the first refresh.
 
-        A store unreadable, or an end already past (the sync ran out while
-        Home Assistant was down), gives what costs nothing more than
-        before: "on" for an unreadable store, as before this existed;
-        "off" for a timed sync that ended. Neither sends a request here.
+        No store at all: "on", as before this existed. A store present but
+        unreadable (corrupt, from a newer version, a mode it does not know):
+        "off", since it may well have said off and "off" costs nothing. An
+        end already past (the sync ran out while Home Assistant was down) or
+        unusable: "off" too. None of them sends a request here.
         """
+        exists = await self.hass.async_add_executor_job(
+            os.path.exists, self._store.path
+        )
         try:
             data = await self._store.async_load()
         except HomeAssistantError:
             data = None
-        if isinstance(data, dict):
-            mode = data.get("mode")
-            self.mode = mode if mode in SYNC_MODES else SYNC_ON
+            exists = True
+        if isinstance(data, dict) and data.get("mode") in SYNC_MODES:
+            self.mode = data["mode"]
             self.until = _until(data.get("until")) if self.mode == SYNC_TIMED else None
             self.duration = _duration(data.get("duration"))
+        elif data is not None or exists:
+            # Never the content: it may be anything.
+            _LOGGER.warning("Sync state unreadable: the sync starts off")
+            self.mode = SYNC_OFF
+            self.duration = _duration(
+                data.get("duration") if isinstance(data, dict) else None
+            )
         if self.mode == SYNC_TIMED and (
             self.until is None or self.until <= dt_util.utcnow()
         ):
@@ -160,18 +182,25 @@ class SyncController:
         if mode == self.mode and until == self.until:
             return
         was_active = self.active
-        self.mode, self.until = mode, until
-        await self._async_save()
-        self._arm_timer()
+        try:
+            # Saved first: a write that fails leaves the state as it was,
+            # never "timed" without the timer that ends it.
+            await self._async_save(mode, until)
+            self.mode, self.until = mode, until
+        finally:
+            self._arm_timer()
+            self._apply()
         _LOGGER.info(
             "PRIM sync %s%s",
             mode,
             f" until {until.isoformat(timespec='minutes')}" if until else "",
         )
-        self._apply()
         departures = self.runtime.departures
         if self.active and not was_active:
             self.runtime.feed.set_active(self.entry.entry_id, True)
+            # Before the messages are asked for: the events wait for data
+            # fetched after this instant, whenever the debouncer runs.
+            departures.events_resume(dt_util.utcnow())
             await self.runtime.messages.async_resume()
             await departures.async_sync_resumed()
         elif self.active:
@@ -200,12 +229,16 @@ class SyncController:
         if not self.active:
             runtime.feed.set_active(self.entry.entry_id, False)
 
-    async def _async_save(self) -> None:
-        """Write the state now."""
+    async def _async_save(
+        self, mode: str | None = None, until: datetime | None = None
+    ) -> None:
+        """Write the state now: the current one, or the one about to be."""
+        if mode is None:
+            mode, until = self.mode, self.until
         await self._store.async_save(
             {
-                "mode": self.mode,
-                "until": self.until.isoformat() if self.until else None,
+                "mode": mode,
+                "until": until.isoformat() if until else None,
                 "duration": self.duration,
             }
         )

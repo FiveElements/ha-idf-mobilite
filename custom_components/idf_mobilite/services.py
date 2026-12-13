@@ -120,12 +120,27 @@ def async_setup_services(hass: HomeAssistant) -> None:
 
     async def watch(call: ServiceCall) -> None:
         minutes = call.data[ATTR_MINUTES]
-        for entry, subentry_ids in _stops_by_entry(hass, call.data[ATTR_DEVICE_ID]):
+        targets = _stops_by_entry(hass, call.data[ATTR_DEVICE_ID])
+        if minutes > 0:
+            # A stop switched off is never watched: it must not wake its key
+            # up either. Checked for every target before anything changes.
+            targets = [
+                (entry, ids - entry.runtime_data.departures.polling_off)
+                for entry, ids in targets
+            ]
+            if not any(ids for _entry, ids in targets):
+                raise ServiceValidationError(
+                    translation_domain=DOMAIN, translation_key="stop_polling_off"
+                )
+        for entry, subentry_ids in targets:
+            if not subentry_ids:
+                continue
             sync = entry.runtime_data.sync
-            if not sync.active and minutes > 0:
+            if sync.mode != SYNC_ON and minutes > 0:
                 # Watching a stop of an entry asleep wakes the entry up for
-                # that long, then lets it sleep again.
-                await sync.async_set(SYNC_TIMED, sync.timed_until(minutes))
+                # that long, then lets it sleep again; a timed sync ending
+                # sooner is extended to the end of the watch, never cut.
+                await sync.async_set(SYNC_TIMED, sync.timed_until(minutes), extend=True)
             await entry.runtime_data.demand.async_watch(subentry_ids, minutes)
 
     async def reset_learning(call: ServiceCall) -> None:
@@ -253,6 +268,7 @@ def _get_departures(hass: HomeAssistant, call: ServiceCall) -> ServiceResponse:
                 if data and data.last_update
                 else None,
                 "polling": coordinator.published_polling(data),
+                "system_polling": coordinator.polling,
                 "sync_mode": coordinator.sync_mode,
                 "sync_until": coordinator.sync_until.isoformat()
                 if coordinator.sync_until
@@ -426,7 +442,15 @@ async def _async_refresh(hass: HomeAssistant, call: ServiceCall) -> None:
     raises: an automation can tell.
     """
     if devices := call.data.get(ATTR_DEVICE_ID):
-        for entry, subentry_ids in _stops_by_entry(hass, devices):
+        targets = _stops_by_entry(hass, devices)
+        if all(
+            ids <= entry.runtime_data.departures.polling_off for entry, ids in targets
+        ):
+            # Polling a stop switched off would do nothing, in silence.
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key="stop_polling_off"
+            )
+        for entry, subentry_ids in targets:
             _check_sync(entry)
             _check_not_blocked(entry)
             if call.data[ATTR_INCLUDE_MESSAGES]:
@@ -445,6 +469,11 @@ async def _async_refresh(hass: HomeAssistant, call: ServiceCall) -> None:
     for entry in entries:
         runtime = entry.runtime_data
         _check_sync(entry)
+        stops = {stop.subentry_id for stop in runtime.departures.stops()}
+        if stops and stops <= runtime.departures.polling_off:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key="stop_polling_off"
+            )
         _check_not_blocked(entry)
         last = runtime.departures.last_poll
         if last is not None and now - last < cooldown:

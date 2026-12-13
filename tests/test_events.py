@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+import json
 from typing import Any
 
 from freezegun.api import FrozenDateTimeFactory
@@ -80,19 +81,36 @@ def test_first_evaluation_is_silent() -> None:
         [_dep(5, status="cancelled"), _dep(8, delay=9)],
         [_msg("gm-1")],
         NOW,
-        leave={**_dep(10), "leave_in": 0, "warn_before": 5},
+        leave={**_dep(10), "leave_in": 3, "warn_before": 5},
     )
     assert events == []
     # Nothing replayed at the next evaluation either, but the leaving times
-    # were not looked at: the bus to take now is still announced.
+    # were not looked at: the bus is still announced.
     [(kind, data)] = detector.evaluate(
         [_dep(5, status="cancelled"), _dep(8, delay=9)],
         [_msg("gm-1")],
         NOW,
-        leave={**_dep(10), "leave_in": 0, "warn_before": 5},
+        leave={**_dep(10), "leave_in": 2, "warn_before": 5},
+    )
+    assert kind == "leave_soon"
+    assert data["late"] is False
+
+
+def test_first_evaluation_fires_time_to_leave_now() -> None:
+    """The sync turned on during the leaving minute: the alert still goes."""
+    detector = EventDetector()
+    target = {**_dep(10), "leave_in": 0, "warn_before": 5}
+    [(kind, data)] = detector.evaluate(
+        [_dep(5, status="cancelled")], [_msg("gm-1")], NOW, leave=target
     )
     assert kind == "time_to_leave"
-    assert data["late"] is False
+    assert data["warned"] is False
+    # Once: the next minute finds it late, and owes nothing more.
+    assert (
+        detector.evaluate([], [_msg("gm-1")], NOW, leave={**target, "late": True}) == []
+    )
+    # A late target at the first evaluation lost its minute: nothing.
+    assert EventDetector().evaluate([], [], NOW, leave={**target, "late": True}) == []
 
 
 def test_departure_over_an_hour_late_fires_once() -> None:
@@ -222,8 +240,12 @@ def test_departure_key_stable_with_delay() -> None:
     assert departure_key(_dep(5)) == departure_key(
         _dep(5, expected=_dep(9)["expected"], delay=4)
     )
-    assert departure_key(_dep(5, journey_ref="J1")) == "J1"
-    assert departure_key({}) == "||"
+    aimed = _dep(5)["aimed"]
+    assert departure_key(_dep(5, journey_ref="J1")) == f"J1|{aimed[:16]}"
+    assert departure_key({"journey_ref": "J1"}) == "J1|"
+    # Neither journey nor timetable time: no key.
+    assert departure_key({}) is None
+    assert departure_key({"expected": aimed}) is None
 
 
 def test_leave_events_once_per_departure() -> None:
@@ -409,3 +431,194 @@ async def test_leave_events_for_a_later_departure(
     fired = [(event.data["event_type"], event.data["line"]) for event in bus]
     assert fired == expected
     assert all(event.data["destination"] for event in bus)
+
+
+def _target(minutes: float, leave_in: int, **fields: Any) -> dict[str, Any]:
+    return {
+        **_dep(minutes, **fields),
+        "leave_in": leave_in,
+        "warn_before": 5,
+        "walk_time": 8,
+        "leave_at": "x",
+    }
+
+
+def test_keyless_departure_follows_its_slips() -> None:
+    """No journey, no timetable time: one bus, however its time slips."""
+    detector = EventDetector()
+    detector.evaluate([], [], NOW)
+    keyless = {"aimed": None, "stop_ref": QUAY_A}
+    # First seen: remembered, nothing fired yet.
+    assert detector.evaluate([], [], NOW, leaves=[_target(12, 5, **keyless)]) == []
+    [(kind, data)] = detector.evaluate([], [], NOW, leaves=[_target(12, 4, **keyless)])
+    assert kind == "leave_soon"
+    assert data["line_name"] is None
+    # Two minutes later, then back: the same bus, no second leave_soon.
+    for minutes in (14, 13, 12):
+        assert (
+            detector.evaluate([], [], NOW, leaves=[_target(minutes, 3, **keyless)])
+            == []
+        )
+    [(kind, _)] = detector.evaluate([], [], NOW, leaves=[_target(12, 0, **keyless)])
+    assert kind == "time_to_leave"
+    # Another quay, or ten minutes away: another bus, first seen.
+    assert (
+        detector.evaluate(
+            [], [], NOW, leaves=[_target(12, 4, aimed=None, stop_ref=QUAY_B)]
+        )
+        == []
+    )
+    assert detector.evaluate([], [], NOW, leaves=[_target(22, 4, **keyless)]) == []
+    # A keyless cancellation is announced once it is recognised, once.
+    cancelled = _dep(30, aimed=None, stop_ref=QUAY_A, status="cancelled")
+    assert detector.evaluate([cancelled], [], NOW) == []
+    [(kind, _)] = detector.evaluate([cancelled], [], NOW)
+    assert kind == "departure_cancelled"
+    assert detector.evaluate([cancelled], [], NOW) == []
+
+
+def test_loop_bus_announced_at_each_pass() -> None:
+    """Same journey, two passes: two departures, as in the parser's dedupe."""
+    detector = EventDetector()
+    detector.evaluate([], [], NOW)
+    first = _target(10, 4, journey_ref="loop-1")
+    second = _target(40, 4, journey_ref="loop-1")
+    [(kind, _)] = detector.evaluate([], [], NOW, leaves=[first])
+    assert kind == "leave_soon"
+    [(kind, data)] = detector.evaluate([], [], NOW, leaves=[second])
+    assert kind == "leave_soon"
+    assert data["aimed"] == second["aimed"]
+
+
+def test_owed_leaves_with_the_sync_off() -> None:
+    """Sync off: only the time_to_leave owed after a leave_soon, from cache."""
+    detector = EventDetector()
+    assert detector.owed_leaves([_target(10, 0)], NOW) == []
+    detector.evaluate([], [], NOW)
+    warned = _target(10, 4, journey_ref="J1")
+    other = _target(20, 4, journey_ref="J2")
+    detector.evaluate([], [], NOW, leaves=[warned])
+    fresh = NOW.isoformat()
+    # Not warned: nothing; warned, still ahead: nothing.
+    assert detector.owed_leaves([{**other, "leave_in": 0}], NOW) == []
+    assert detector.owed_leaves([{**warned, "leave_in": 2}], NOW) == []
+    # Data too old: nothing.
+    old = (NOW - timedelta(minutes=6)).isoformat()
+    assert (
+        detector.owed_leaves([{**warned, "leave_in": 0, "observed_at": old}], NOW) == []
+    )
+    [(kind, data)] = detector.owed_leaves(
+        [{**warned, "leave_in": 0, "observed_at": fresh}], NOW
+    )
+    assert (kind, data["warned"]) == ("time_to_leave", True)
+    assert detector.owed_leaves([{**warned, "leave_in": 0}], NOW) == []
+    # Keyless: matched like any evaluation.
+    keyless = {"aimed": None, "stop_ref": QUAY_A}
+    detector.evaluate([], [], NOW, leaves=[_target(30, 5, **keyless)])
+    detector.evaluate([], [], NOW, leaves=[_target(30, 4, **keyless)])
+    [(kind, _)] = detector.owed_leaves([_target(31, 0, **keyless)], NOW)
+    assert kind == "time_to_leave"
+
+
+def test_dump_and_restore() -> None:
+    """What was announced survives a restart; what is new still fires."""
+    detector = EventDetector(delay_threshold=5)
+    detector.evaluate([], [], NOW)
+    warned = _target(10, 4, journey_ref="J1")
+    detector.evaluate(
+        [_dep(20, journey_ref="J2", status="cancelled")],
+        [_msg("d1", valid_until=(NOW + timedelta(hours=2)).isoformat())],
+        NOW,
+        leaves=[warned],
+    )
+    assert detector.changed
+    stored = json.loads(json.dumps(detector.dump(NOW)))
+    assert not detector.changed
+    assert "text" not in json.dumps(stored)
+    later = NOW + timedelta(minutes=2)
+    restored = EventDetector.restore(stored, later, delay_threshold=5)
+    assert restored is not None
+    events = restored.evaluate(
+        [_dep(20, journey_ref="J2", status="cancelled")],
+        [_msg("d1"), _msg("d2", title="Nouvelle")],
+        later,
+        leaves=[{**warned, "leave_in": 0}],
+    )
+    # d1 and the cancellation were announced: not again. d2 is new. The
+    # time_to_leave says a leave_soon came before the restart.
+    assert [(kind, data.get("message_id")) for kind, data in events] == [
+        ("disruption_started", "d2"),
+        ("time_to_leave", None),
+    ]
+    assert events[1][1]["warned"] is True
+    # Ended while Home Assistant was down: its end is announced.
+    restored = EventDetector.restore(stored, later)
+    assert restored is not None
+    [(kind, data)] = restored.evaluate([], [], later)
+    assert (kind, data["message_id"], data["title"]) == (
+        "disruption_ended",
+        "d1",
+        "Trafic perturbé",
+    )
+
+
+@pytest.mark.parametrize(
+    "stored",
+    [
+        None,
+        "garbage",
+        {"saved_at": "x"},
+        {"saved_at": (NOW - timedelta(days=8)).isoformat()},
+        {"saved_at": (NOW + timedelta(hours=1)).isoformat()},
+    ],
+)
+def test_restore_refuses_what_it_cannot_trust(stored: Any) -> None:
+    assert EventDetector.restore(stored, NOW) is None
+
+
+def test_restore_drops_malformed_and_expired() -> None:
+    stored = {
+        "saved_at": NOW.isoformat(),
+        "disruptions": {
+            "gone": {"valid_until": (NOW - timedelta(minutes=1)).isoformat()},
+            "kept": {"lines": ["C09001", 3], "title": 5, "valid_until": 7},
+            "bad": "x",
+            "3": [],
+        },
+        "departures": {
+            "old": {"when": (NOW - timedelta(hours=2)).isoformat()},
+            "J1|x": {
+                "when": NOW.isoformat(),
+                "delay": True,
+                "fired": ["leave_soon", "bogus", 1],
+                "loose": ["a", "b"],
+            },
+            "bad": [],
+        },
+    }
+    detector = EventDetector.restore(stored, NOW)
+    assert detector is not None
+    dump = detector.dump(NOW)
+    assert set(dump["disruptions"]) == {"kept"}
+    assert dump["disruptions"]["kept"]["lines"] == ["C09001"]
+    assert dump["disruptions"]["kept"]["title"] == ""
+    assert set(dump["departures"]) == {"J1|x"}
+    assert dump["departures"]["J1|x"]["fired"] == ["leave_soon"]
+    assert dump["departures"]["J1|x"]["delay"] == 0
+    assert dump["departures"]["J1|x"]["loose"] is None
+    # Departures and disruptions not dicts at all: an empty, ready detector.
+    empty = EventDetector.restore(
+        {"saved_at": NOW.isoformat(), "disruptions": [], "departures": 3}, NOW
+    )
+    assert empty is not None
+    [(kind, _)] = empty.evaluate([], [_msg("d3")], NOW)
+    assert kind == "disruption_started"
+
+
+def test_event_data_carries_the_short_name() -> None:
+    detector = EventDetector()
+    detector.evaluate([], [], NOW)
+    [(_, data)] = detector.evaluate(
+        [_dep(5, line_name="Z", line_label="RER Z", status="cancelled")], [], NOW
+    )
+    assert (data["line"], data["line_name"]) == ("RER Z", "Z")

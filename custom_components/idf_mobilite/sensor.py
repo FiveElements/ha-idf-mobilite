@@ -98,7 +98,7 @@ async def async_setup_entry(
                 config_subentry_id=subentry.subentry_id,
             )
     async_add_entities(
-        QuotaSensor(entry.entry_id, entry.runtime_data.quota, api, enabled)
+        QuotaSensor(hass, entry, entry.runtime_data.quota, api, enabled)
         for api, enabled in QUOTA_SENSORS.items()
     )
     async_add_entities(
@@ -169,8 +169,11 @@ class NextDepartureSensor(_NextDepartureEntity, SensorEntity):
             if data and data.last_update
             else None,
             "errors": data.errors if data else [],
-            "traffic_status": data.traffic_status if data else "ok",
+            "traffic_status": data.traffic_status if data else None,
             "polling": self.coordinator.published_polling(data),
+            # Polling allowed by the entry's system options (addition to
+            # contract v1): polling alone cannot tell it from a stop asleep.
+            "system_polling": self.coordinator.polling,
             "next_poll": data.next_poll.isoformat()
             if data and data.next_poll
             else None,
@@ -407,7 +410,9 @@ class _RequestsSensor(CoordinatorEntity[DeparturesCoordinator], SensorEntity):
         super().__init__(coordinator)
         self._attr_unique_id = f"{entry_id}_{key}"
         self._attr_translation_key = key
-        self._attr_device_info = api_device_info(entry_id)
+        self._attr_device_info = api_device_info(
+            coordinator.hass, coordinator.config_entry
+        )
         self._last_write: datetime | None = None
 
     @callback
@@ -616,15 +621,20 @@ class QuotaSensor(SensorEntity):
     )
 
     def __init__(
-        self, entry_id: str, quota: QuotaTracker, api: ApiName, enabled: bool
+        self,
+        hass: HomeAssistant,
+        entry: IdfMobiliteConfigEntry,
+        quota: QuotaTracker,
+        api: ApiName,
+        enabled: bool,
     ) -> None:
         """Attach the sensor to the API device of the entry."""
         self._quota = quota
         self._api = api
-        self._attr_unique_id = f"{entry_id}_quota_{api}"
+        self._attr_unique_id = f"{entry.entry_id}_quota_{api}"
         self._attr_translation_key = f"quota_{api}"
         self._attr_entity_registry_enabled_default = enabled
-        self._attr_device_info = api_device_info(entry_id)
+        self._attr_device_info = api_device_info(hass, entry)
         self._last_write: datetime | None = None
         self._pending: CALLBACK_TYPE | None = None
 
@@ -689,4 +699,6 @@ class QuotaSensor(SensorEntity):
             "blocked_until": blocked.isoformat() if blocked else None,
             "last_reset": reset.isoformat() if reset else None,
             "observed_at": snap.observed_at.isoformat() if snap else None,
+            # Spent for the day: PRIM refuses until the quota is renewed.
+            "exhausted": self._quota.daily_blocked(self._api),
         }
