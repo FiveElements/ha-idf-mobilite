@@ -23,8 +23,8 @@ blueprint:
     line:
       name: Ligne surveillée
       description: >-
-        Indice (T9, RER Z) ou identifiant IDFM (C09001). Vide : toutes les
-        lignes de l'arrêt.
+        Indice (T9, RER Z) ou identifiant IDFM (C09001), sans tenir compte
+        des majuscules. Vide : toutes les lignes de l'arrêt.
       default: ""
       selector:
         text: {}
@@ -126,7 +126,7 @@ conditions:
     value_template: >-
       {{ trigger.id == 'window' or line == ''
          or (line | lower) in (disruption.line_names | map('lower') | list)
-         or line in disruption.lines }}
+         or (line | lower) in (disruption.lines | map('lower') | list) }}
 
 actions:
   # Start of the window (or a restart during it): the sync, when asked for.

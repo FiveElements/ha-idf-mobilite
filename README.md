@@ -45,6 +45,14 @@ de tous les arrêts et l'info trafic de tout le réseau tient en une seule requ�
 | `event.<arrêt>_evenements` | événements de l'arrêt (voir [Événements](https://fiveelements.github.io/ha-idf-mobilite/entites/#evenements)) | `event_type` et données |
 | `switch.<arrêt>_interrogation` (configuration) | `off` : l'arrêt n'est plus interrogé | |
 | `sensor.<arrêt>_niveau_de_collecte` (diagnostic) | `hot`, `warm`, `cold`, `suspended`, `manual` | `reason`, `interval`, `next_poll`, `freshness` |
+| `sensor.<arrêt>_intervalle_de_releve` (diagnostic, désactivé) | intervalle de relevé actuel, en secondes | |
+
+- **Un appareil « API PRIM » par clé** : quota restant par API (`exhausted`
+  quand PRIM refuse jusqu'au renouvellement), requêtes PRIM du jour
+  (`by_api`, `by_reason`), requêtes économisées (`baseline`,
+  `saved_percent`), et la synchronisation : liste « Synchronisation »,
+  « Durée de synchronisation », bouton « Activer la synchronisation » et
+  « Fin de synchronisation ».
 
 - **Synchronisation situationnelle**, sur l'appareil « API PRIM » : désactivée
   (**aucune requête** PRIM ni open data, redémarrage compris), permanente, ou
@@ -58,7 +66,8 @@ de tous les arrêts et l'info trafic de tout le réseau tient en une seule requ�
   « Partir dans » et « Il est temps de partir », calculés dans Home Assistant
   sans aucune requête ni coordonnée publiée.
 - **Événements** par arrêt : début et fin de perturbation, départ supprimé ou
-  retardé, départ bientôt / il est temps de partir ; **interrupteur
+  retardé, départ bientôt / il est temps de partir, enregistrés pour ne
+  jamais être annoncés deux fois, même après un redémarrage ; **interrupteur
   d'interrogation** par arrêt (économiser le quota la nuit).
 - **Actions** `idf_mobilite.get_departures` (depuis le cache, sans requête),
   `idf_mobilite.refresh` (bornée, par arrêt ou pour tout), `idf_mobilite.watch`,
@@ -86,7 +95,8 @@ de tous les arrêts et l'info trafic de tout le réseau tient en une seule requ�
   minute sans requête. L'interrogation automatique peut être coupée et pilotée
   par automatisation (`homeassistant.update_entity`).
 - **Quotas PRIM** lus dans les en-têtes, capteurs de quota restant, débit limité
-  par API, et réparations « quota bientôt épuisé » / « quota épuisé ».
+  par API, et réparation « quota bientôt épuisé » (quota du jour épuisé
+  compris).
 - **Tolérant aux pannes** : un quai en erreur garde ses départs encore à venir
   jusqu'à 30 min après son dernier relevé réussi (l'attribut `errors` dit
   lequel), les messages restent jusqu'au relevé suivant réussi, et un quota

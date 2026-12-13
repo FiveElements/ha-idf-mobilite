@@ -26,7 +26,17 @@ envoyée, `idf_mobilite.refresh` est refusé (`sync_disabled`) et aucun
 événement n'est émis. Choisir « Permanente », appuyer sur « Activer la
 synchronisation » ou appeler `idf_mobilite.activate`. Une synchronisation
 « Pour une durée » se désactive seule à l'heure donnée par « Fin de
-synchronisation ».
+synchronisation ». Si le journal contient « Sync state unreadable: the sync
+starts off », le fichier d'état de la synchronisation était illisible : elle
+démarre désactivée par prudence ; la réactiver suffit à le réécrire.
+
+## Clé révoquée pendant que la synchronisation est désactivée
+
+Synchronisation désactivée, rien n'est envoyé à PRIM, pas même au démarrage :
+une clé révoquée ou expirée entre-temps n'est donc vue qu'au premier relevé
+après la réactivation. Ce relevé reçoit un refus (401/403) de
+`stop-monitoring` et la notification de ré-authentification apparaît
+aussitôt ; saisir le nouveau jeton.
 
 ## Aucun départ
 
@@ -69,19 +79,21 @@ Les capteurs de l'appareil « API PRIM » donnent le quota restant du jour par
 API (ceux de Navitia et de l'info trafic réseau sont désactivés par défaut).
 
 - **Réparation « Quota PRIM bientôt épuisé »** : moins de 10 % du quota restant,
-  ou un rythme qui ne tiendrait pas jusqu'au renouvellement. Les intervalles
-  sont déjà allongés d'eux-mêmes ; passer en collecte économe, réduire le
-  nombre de quais ou allonger les intervalles dans les options. Elle disparaît
-  au-delà de 20 %.
+  un rythme qui ne tiendrait pas jusqu'au renouvellement, ou un quota du jour
+  déjà épuisé (PRIM refuse alors l'API jusqu'au renouvellement ; l'intégration
+  réessaie seule après 15 min, 30 min, 1 h puis 2 h, les autres API
+  continuent, et l'attribut `exhausted` du capteur de quota passe à `true`).
+  Les intervalles sont déjà allongés d'eux-mêmes ; passer en collecte économe,
+  réduire le nombre de quais ou allonger les intervalles dans les options.
+  Elle disparaît au-delà de 20 %. L'ancienne réparation « Quota PRIM épuisé »,
+  qui ne proposait rien de plus, n'existe plus : un avertissement est écrit
+  une fois dans le journal.
 - **Réparation « Laisser l'intégration choisir quand interroger PRIM »** : proposée à une entrée
   dont l'interrogation est désactivée et pilotée par automatisation (au moins
   30 relevés effectivement envoyés sur 3 jours en une semaine). La corriger
   propose soit de désactiver la synchronisation (à activer ensuite au moment
   des trajets), soit de choisir un mode et une zone de présence ; les deux
   réactivent l'interrogation.
-- **Réparation « Quota PRIM épuisé »** : PRIM refuse l'API jusqu'au
-  renouvellement ; l'intégration réessaie après 15 min, 30 min, 1 h puis 2 h,
-  et les autres API continuent.
 - Les quotas s'appliquent par clé, toutes entrées confondues. Les diagnostics
   (`quota`) montrent l'état de chaque API.
 
@@ -142,12 +154,16 @@ est masquée, mais les noms d'arrêts y figurent.
   et le temps de marche est une estimation à vol d'oiseau corrigée d'un
   facteur de détour (ou un temps fixe saisi).
 - Origine du trajet à pied : une zone, pas une personne qui se déplace.
-- Après un redémarrage, un événement `leave_soon` en cours n'est pas réémis
-  (l'état courant sert de référence).
+- Après un redémarrage, un événement déjà émis n'est pas réémis : les annonces
+  sont enregistrées (7 jours au plus). Une surveillance en cours, elle, est
+  perdue (voir plus bas).
 - Une surveillance (`watch`) en cours ne survit pas à un redémarrage ; une
   synchronisation pour une durée, si.
-- Ajouter ou reconfigurer un arrêt interroge PRIM et l'open data même quand la
-  synchronisation est désactivée : c'est une action explicite.
+- Synchronisation désactivée, l'assistant d'ajout d'un arrêt n'envoie que la
+  recherche par nom à l'open data (action explicite) : un arrêt saisi par
+  identifiant est enregistré sans ses lignes, et la reconfiguration n'envoie
+  rien. Si l'entrée n'est pas chargée (en erreur), l'assistant interroge
+  PRIM et l'open data comme avant.
 - Les messages trafic concernent une ligne ou un arrêt suivi, pas un quai précis.
 - Le compte à rebours des entités est recalculé chaque minute ; les cartes le
   recalculent côté navigateur à la seconde.

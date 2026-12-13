@@ -29,6 +29,13 @@ un appareil « API PRIM » porte les capteurs de quota et la
 | `binary_sensor.<arrêt>_il_est_temps_de_partir` | `on` à partir de « Avertissement » minutes avant l'heure de départ | `leave_at`, `leave_in`, `line`, `destination` |
 | `event.<arrêt>_evenements` | événements de l'arrêt (voir [Événements](entites.md#evenements)) | `event_type` et données |
 | `switch.<arrêt>_interrogation` (configuration) | `off` : l'arrêt n'est plus interrogé | |
+| `sensor.<arrêt>_niveau_de_collecte` (diagnostic) | `hot`, `warm`, `cold`, `suspended`, `manual` | `reason`, `interval`, `next_poll`, `freshness` |
+| `sensor.<arrêt>_intervalle_de_releve` (diagnostic, désactivé) | intervalle de relevé actuel, en secondes | |
+
+L'appareil « API PRIM » porte les capteurs de quota restant par API (attribut
+`exhausted`), « Requêtes PRIM aujourd'hui », « Requêtes économisées
+aujourd'hui » et les entités de synchronisation (liste, durée, bouton, fin) ;
+voir [Entités](entites.md#appareil-api-prim).
 
 Les cartes Lovelace au style IDFM sont publiées à part :
 [ha-idf-mobilite-cards](https://fiveelements.github.io/ha-idf-mobilite-cards/).

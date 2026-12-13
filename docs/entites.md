@@ -7,7 +7,7 @@
 | `sensor.<arrêt>_messages_trafic` | nombre de messages en cours | `messages` |
 | `sensor.<arrêt>_retard_du_prochain_depart` | retard en minutes du prochain départ | |
 | `sensor.<arrêt>_statut_du_prochain_depart` | `on_time`, `delayed`, `early`, `at_stop`, `theoretical` | `cancelled_count` |
-| `sensor.<arrêt>_etat_du_trafic` | `ok`, `info`, `warn`, `stop` | `lines` |
+| `sensor.<arrêt>_etat_du_trafic` | `ok`, `info`, `warn`, `stop` (inconnu tant que l'arrêt n'a jamais été relevé) | `lines` |
 | `binary_sensor.<arrêt>_perturbation` | `on` si une perturbation touche une ligne de l'arrêt | `lines`, `titles`, `categories` |
 | `sensor.<arrêt>_dernier_releve` (diagnostic) | heure du plus ancien relevé affiché | `errors` |
 | `sensor.<arrêt>_distance_a_pied` | distance à pied jusqu'au quai le plus proche (m, arrondie à 10 m) | `source` |
@@ -65,7 +65,7 @@ L'entité `event.<arrêt>_evenements` émet :
 | --- | --- | --- |
 | `disruption_started` | une perturbation apparaît sur une ligne de l'arrêt | `message_id`, `lines`, `line_names`, `title`, `effect`, `category`, `valid_until` |
 | `disruption_ended` | elle disparaît (pas pendant une panne de l'info trafic) | `message_id`, `lines`, `line_names`, `title` |
-| `departure_cancelled` | un départ de l'heure à venir est supprimé, une fois par course | `journey_ref`, `line_id`, `line`, `destination`, `platform`, `aimed`, `expected` |
+| `departure_cancelled` | un départ de l'heure à venir est supprimé, une fois par passage | `journey_ref`, `line_id`, `line`, `line_name`, `destination`, `platform`, `aimed`, `expected` |
 | `departure_delayed` | un départ de l'heure à venir atteint le seuil de retard, puis chaque palier suivant | idem + `delay`, `previous_delay` |
 | `leave_soon` | l'heure de départ conseillée d'un passage est à « Avertissement » minutes ou moins, une fois par passage | idem + `departure`, `departure_time` (HH:MM locale), `leave_at`, `leave_in`, `walk_time` |
 | `time_to_leave` | l'heure de départ conseillée d'un passage est atteinte, une fois par passage | idem + `late`, `warned` |
@@ -79,11 +79,33 @@ l'arrêt quand elles sont choisies. Les entités « Prochain départ atteignable
 « Heure de départ conseillée », « Partir dans » et « Il est temps de partir »
 gardent leur sens : le prochain passage atteignable.
 
-Rien n'est émis au premier relevé, ni après un redémarrage ou un rechargement :
-l'état courant sert de référence. Un arrêt dont l'interrogation est coupée
-n'émet rien, ni une clé dont la [synchronisation](configuration.md#synchronisation-situationnelle)
-est désactivée. À la reprise de la synchronisation, les événements attendent
-des départs et une info trafic relevés depuis la reprise : une perturbation
+Un passage est reconnu d'un relevé à l'autre par sa course et son heure
+théorique (un bus en boucle qui repasse par l'arrêt est donc annoncé à chaque
+passage). Sans identifiant de course ni heure théorique, il est rapproché du
+passage de même ligne, même destination et même quai annoncé à 3 min près ;
+un passage qui ne se rapproche d'aucun autre n'émet rien à sa première
+apparition, pour ne jamais annoncer deux fois le même.
+
+Au premier relevé d'un arrêt, l'état courant sert de référence : rien n'est
+émis, sauf `time_to_leave` (`warned` à `false`) pour un passage dont l'heure
+de départ conseillée est atteinte à ce moment-là (synchronisation activée
+pendant la minute où il faut partir). Ce que chaque arrêt a déjà annoncé
+(perturbations, départs supprimés ou retardés, `leave_soon` et
+`time_to_leave` de chaque passage) est enregistré
+(`.storage/idf_mobilite.<entrée>.events`, 7 jours au plus) et relu au
+redémarrage et au rechargement : une perturbation déjà annoncée ne l'est pas
+deux fois, une perturbation commencée pendant l'arrêt de Home Assistant ou
+pendant la désactivation est annoncée au premier relevé, et le
+`time_to_leave` d'un passage averti avant le redémarrage garde `warned` à
+`true`.
+
+Un arrêt dont l'interrogation est coupée n'émet rien. Une clé dont la
+[synchronisation](configuration.md#synchronisation-situationnelle) est
+désactivée n'émet plus rien non plus, à une exception près : un passage qui a
+déjà reçu `leave_soon` reçoit encore son `time_to_leave` à l'heure dite,
+calculé depuis le dernier relevé, sans requête, tant que ce relevé a moins de
+5 min. À la reprise de la synchronisation, les événements attendent des
+départs et une info trafic relevés depuis la reprise : une perturbation
 commencée entre-temps est annoncée, un départ passé entre-temps ne l'est pas.
 Les départs relevés il y a plus de 5 min n'émettent rien.
 
@@ -105,7 +127,7 @@ jour, en requêtes (catégorie diagnostic) :
 
 | Entité | Activée par défaut | Attributs |
 | --- | --- | --- |
-| Quota restant : départs | oui | `limit_day`, `limit_second`, `remaining_second`, `blocked_until`, `used_today`… |
+| Quota restant : départs | oui | `limit_day`, `limit_second`, `remaining_second`, `blocked_until`, `exhausted`, `used_today`… |
 | Quota restant : Navitia | non | idem |
 | Quota restant : info trafic réseau | non | idem |
 | Requêtes PRIM aujourd'hui | oui | `by_api`, `by_reason` |
@@ -120,6 +142,16 @@ Il porte aussi les entités de la
 | `number.api_prim_duree_de_synchronisation` (configuration) | durée du bouton, en minutes (5 à 720, 90 par défaut) |
 | `button.api_prim_activer_la_synchronisation` | synchronise pour cette durée |
 | `sensor.api_prim_fin_de_synchronisation` | horodatage de fin d'une synchronisation pour une durée, inconnu sinon |
+
+`exhausted` vaut `true` quand PRIM refuse l'API jusqu'au renouvellement du
+quota du jour (la réparation « Quota PRIM bientôt épuisé » le signale aussi).
+
+Avec plusieurs clés (plusieurs entrées), chaque appareil s'appelle « API PRIM
+(<titre de l'entrée>) » et les entités créées ensuite en prennent le nom ;
+avec une seule clé, il reste « API PRIM » et les identifiants d'entité
+ci-dessus ne changent pas. Les appareils d'arrêt ont l'identifiant de modèle
+`stop`, l'appareil « API PRIM » `api` : les sélecteurs d'appareil des actions
+et des blueprints ne proposent que les arrêts.
 
 Ils se mettent à jour au plus une fois par minute, d'après les en-têtes
 `x-ratelimit-*` des réponses PRIM. Les deux compteurs de requêtes repartent de
@@ -163,7 +195,8 @@ l'intervalle Départs (`baseline`).
   respecté ; un quota journalier épuisé est réessayé après 15 min, puis 30 min,
   1 h et 2 h.
 - `homeassistant.update_entity` sur une entité de l'arrêt relève ses quais (pas
-  ceux des autres arrêts), sauf un quai relevé il y a moins de 20 s ; sur
+  ceux des autres arrêts), sauf un quai relevé il y a moins de 20 s (60 s
+  quand le quota du jour est fortement dégradé) ; sur
   « Messages trafic » ou « Perturbation », il relit l'info trafic.
 - Interrogation désactivée (options système de l'entrée) : plus aucun relevé
   automatique ; `homeassistant.update_entity` sur une entité d'un arrêt relève
@@ -220,7 +253,7 @@ Chaque départ :
 | `valid_until` | fin de validité ; `null` = jusqu'à nouvel ordre |
 | `source` | `bulk` (flux réseau), `navitia` (repli) ou `siri` |
 | `category` | `interrupted`, `partially_interrupted`, `stop_closed`, `disrupted`, `information` ou `equipment` |
-| `cause` | `PERTURBATION`, `TRAVAUX`… quand la source le donne |
+| `cause` | `perturbation`, `travaux` ou `information`, en minuscules, quand la source le donne |
 | `scope` | `network`, `line` ou `stop` |
 | `active_from`, `updated_at` | début de la période en cours, dernière mise à jour |
 | `sections` | tronçons touchés (`from`, `to`) |
@@ -231,7 +264,9 @@ puis du plus récent au plus ancien.
 ## `lines`
 
 Chaque ligne de l'arrêt : `line_id`, `line_name`, `line_label`, `mode`,
-`network`, `operator`, `color`, `text_color`, et `traffic_status` (`ok`, `info`, `warn`, `stop`) déduit de ses messages.
+`network`, `operator`, `color`, `text_color`, et `traffic_status` (`ok`, `info`, `warn`, `stop`) déduit de ses messages ;
+`null` tant que l'arrêt n'a jamais été relevé (rien ne dit alors que le trafic
+est normal).
 
 ## Contrat des cartes
 
@@ -241,9 +276,14 @@ des clés. Le schéma JSON est publié :
 [next_departure.v1.json](contract/next_departure.v1.json).
 
 Autres attributs de « Prochain départ » : `traffic_status` (le pire état des
-lignes de l'arrêt), `polling` (`false` quand l'interrogation automatique est
-désactivée, que l'interrupteur « Interrogation » de l'arrêt est coupé ou que
-l'arrêt est suspendu), `next_poll` (heure du prochain relevé prévu), `walk`
+lignes de l'arrêt, `null` tant que l'arrêt n'a jamais été relevé ; le capteur
+« État du trafic » est alors inconnu), `polling` (`false` quand
+l'interrogation automatique est désactivée, que l'interrupteur
+« Interrogation » de l'arrêt est coupé ou que l'arrêt est suspendu :
+synchronisation désactivée, mode économe sans personne, quota),
+`system_polling` (toujours présent : `false` seulement quand l'interrogation
+est désactivée dans les options système de l'entrée, ce qui distingue ce cas
+d'un arrêt simplement suspendu), `next_poll` (heure du prochain relevé prévu), `walk`
 (`null` sans trajet à pied) et, pour la
 [collecte intelligente](configuration.md#collecte-intelligente) :
 `interest` (`hot`, `warm`, `cold`, `suspended`, `manual`),

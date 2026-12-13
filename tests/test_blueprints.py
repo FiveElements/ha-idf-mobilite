@@ -457,3 +457,34 @@ async def test_depart_alert_line_filter_any_case(
     )
     await hass.async_block_till_done()
     assert len(sent) == 1
+
+
+@pytest.mark.parametrize("expected_lingering_timers", [True])
+@pytest.mark.parametrize("line", ["c09001", "C09001", "t9"])
+async def test_perturbation_alert_line_filter_any_case(
+    hass: HomeAssistant, tmp_path: Path, line: str
+) -> None:
+    await hass.config.async_set_time_zone("UTC")
+    sent = async_mock_service(hass, "notify", "send_message")
+    await _automation(
+        hass,
+        tmp_path,
+        PERTURBATION,
+        {
+            "stop": "stop-device",
+            "line": line,
+            "after": "00:00:00",
+            "before": "23:59:59",
+            "notify_targets": ["notify.telephone_demo"],
+        },
+    )
+    _fire(
+        hass,
+        "disruption_started",
+        message_id="m1",
+        lines=["C09001"],
+        line_names=["T9"],
+        title="Trafic perturbé",
+    )
+    await hass.async_block_till_done()
+    assert [call.data["title"] for call in sent] == ["Perturbation T9"]

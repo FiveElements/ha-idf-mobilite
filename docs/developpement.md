@@ -3,7 +3,7 @@
 ```bash
 python -m venv .venv
 .venv/bin/pip install -r requirements-test.txt
-.venv/bin/pytest tests -q --cov=custom_components.idf_mobilite --cov-fail-under=95
+.venv/bin/pytest tests -q --cov=custom_components.idf_mobilite --cov-branch --cov-fail-under=95
 .venv/bin/mypy custom_components/idf_mobilite
 .venv/bin/ruff check custom_components tests fuzz scripts
 .venv/bin/ruff format --check custom_components tests fuzz scripts

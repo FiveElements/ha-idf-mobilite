@@ -28,7 +28,10 @@ Bouton **Ajouter un arrêt** sur la page de l'intégration.
    répondent par quai) est remplacée par ses quais qui en ont (8 au plus,
    d'après le jeu open data `arrets`) ; la nuit, quand rien ne circule, la
    zone est gardée telle quelle. Les coordonnées des quais sont lues dans l'open
-   data, sans clé ni quota PRIM.
+   data, sans clé ni quota PRIM. Avec la
+   [synchronisation](#synchronisation-situationnelle) désactivée, rien de tout
+   cela n'est envoyé : l'identifiant est gardé tel quel, sans lignes
+   proposées ; seule la recherche par nom interroge l'open data.
 2. **Choix** de l'arrêt parmi les résultats (nom, commune, modes, lignes).
 3. **Réglages** :
 
@@ -86,7 +89,7 @@ n'est pas proposé dans cette version.
 | Seuil de retard | 5 min | 1–30 min | Retard à partir duquel l'événement `departure_delayed` est émis, puis à chaque palier de cette taille. |
 | Collecte | équilibré | économe, équilibré, réactif | Intervalles par niveau de collecte (voir [Collecte intelligente](#collecte-intelligente)). |
 | Apprendre les habitudes | activé | | Retient localement les heures où les arrêts sont demandés, pour les actualiser à l'avance. |
-| Zone de présence par défaut | Maison | une zone ou vide | Zone dont l'occupation rend un arrêt tiède quand il n'en a pas d'autre. Vide pour une entrée créée avant la collecte intelligente. |
+| Zone de présence par défaut | Maison | une zone ou vide | Zone pré-remplie dans la section « Collecte intelligente » de chaque **nouvel** arrêt, et zone des arrêts ajoutés avant la collecte intelligente (sans cette section). La changer ne modifie pas un arrêt qui a déjà sa section : reconfigurer l'arrêt. Vide pour une entrée créée avant la collecte intelligente. |
 
 Les quotas PRIM sont lus dans les réponses : les capteurs de l'appareil « API
 PRIM » montrent ce qu'il reste, et une réparation prévient quand le quota ne
@@ -111,10 +114,14 @@ de la clé règlent cela :
   intelligente](#collecte-intelligente). C'est le mode d'une entrée existante
   après la mise à jour.
 - **Pour une durée** : chaque arrêt est chaud jusqu'à l'heure de fin (sauf un
-  arrêt dont l'interrupteur « Interrogation » est coupé), puis la
-  synchronisation se désactive seule. Appuyer sur le bouton pendant une
-  synchronisation en cours ne la raccourcit jamais et ne rétrograde pas une
-  synchronisation permanente.
+  arrêt dont l'interrupteur « Interrogation » est coupé, et sauf si
+  l'interrogation est désactivée dans les options système : les arrêts sont
+  alors « À la demande » et seuls `update_entity` et `refresh` relèvent),
+  puis la synchronisation se désactive seule. Appuyer sur le bouton pendant
+  une synchronisation en cours ne la raccourcit jamais et ne rétrograde pas
+  une synchronisation permanente. Choisir « Pour une durée » dans la liste,
+  en revanche, **remplace** l'heure de fin par maintenant + la durée réglée :
+  ce choix peut raccourcir une synchronisation en cours.
 - **Désactivée** : **aucune requête**, ni PRIM (départs, flux trafic, Navitia),
   ni open data (référentiel des lignes, coordonnées des quais), y compris au
   redémarrage de Home Assistant et au rechargement de l'entrée. Les noms et
@@ -124,13 +131,25 @@ de la clé règlent cela :
   soient passés ; les messages trafic gardent leur dernier état. Les arrêts
   sont « Suspendus » (raison `sync_off`), `homeassistant.update_entity` ne
   relève rien, [`idf_mobilite.refresh`](actions.md#idf_mobiliterefresh) est
-  refusé (`sync_disabled`) et aucun événement n'est émis.
+  refusé (`sync_disabled`) et aucun événement n'est émis, sauf le
+  `time_to_leave` d'un passage déjà averti par `leave_soon`, calculé
+  depuis le dernier relevé (voir [Événements](entites.md#evenements)).
+  Seule exception aux requêtes : dans l'assistant d'ajout d'un arrêt, la
+  **recherche par nom** interroge l'open data IDFM (action explicite).
+  Un arrêt saisi par identifiant est alors enregistré tel quel, sans appel
+  `stop-monitoring` (ses lignes viennent ensuite des départs relevés), et
+  la reconfiguration d'un arrêt n'envoie rien.
 
 Le mode, l'heure de fin et la durée sont enregistrés aussitôt
 (`.storage/idf_mobilite.<entrée>.sync`) et lus **avant** le premier relevé : une
 entrée désactivée ne coûte aucune requête au démarrage, une synchronisation
 pour une durée reprend jusqu'à son heure de fin, et une heure de fin passée
-pendant l'arrêt de Home Assistant donne une synchronisation désactivée.
+pendant l'arrêt de Home Assistant donne une synchronisation désactivée. Sans
+fichier (première installation, mise à jour), la synchronisation est
+permanente. Un fichier présent mais illisible (corrompu, d'une version plus
+récente, mode inconnu, heure de fin sans fuseau ou à plus de 24 h) donne une
+synchronisation **désactivée**, avec un avertissement dans le journal : mieux
+vaut aucune requête qu'une synchronisation permanente imprévue.
 
 À la reprise, les arrêts actifs sont relevés tout de suite (4 quais à la fois,
 jamais en rafale) et l'info trafic est relue. Les événements reprennent sur ces
@@ -186,8 +205,9 @@ décide) :
    demande éteinte ne coupe pas l'arrêt : il redevient tiède ou froid.
 7. **Habitude** apprise (voir plus bas) : chaud à l'heure habituelle, et à
    l'avance (au moins le temps de marche + 5 min).
-8. **Présence** : quelqu'un dans la zone de présence de l'arrêt (sinon la zone
-   par défaut des options) → tiède. La zone est ignorée tant qu'aucune
+8. **Présence** : quelqu'un dans la zone de présence de l'arrêt (pour un
+   arrêt ajouté avant la collecte intelligente, la zone par défaut des
+   options) → tiède. La zone est ignorée tant qu'aucune
    personne (`person.*`) n'a d'état connu.
 9. **Automatisation** activée qui lit une entité ou l'appareil de l'arrêt :
    tiède au moins.
@@ -206,7 +226,8 @@ suspendus.
 Garanties inchangées : jamais de rafale (4 relevés au plus par réveil, les
 autres étalés), une réponse 429 ne bloque que son API, un quai en erreur ne
 vide pas le tableau, `update_entity` relève toujours (sauf moins de 20 s
-après le relevé précédent du même quai, un arrêt coupé ou une synchronisation
+après le relevé précédent du même quai, 60 s quand le quota est fortement
+dégradé, un arrêt coupé ou une synchronisation
 désactivée). Quand le quota journalier ne tiendrait
 pas, les niveaux sont dégradés dans l'ordre : froid suspendu, tiède allongé,
 chaud allongé (3 min au plus), tiède suspendu, puis tout est étiré.
