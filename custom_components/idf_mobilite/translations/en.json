@@ -234,6 +234,9 @@
   "device": {
     "prim_api": {
       "name": "PRIM API"
+    },
+    "prim_api_named": {
+      "name": "PRIM API ({title})"
     }
   },
   "entity": {
@@ -317,6 +320,9 @@
           },
           "observed_at": {
             "name": "Observed at"
+          },
+          "exhausted": {
+            "name": "Exhausted for the day"
           }
         }
       },
@@ -350,6 +356,9 @@
           },
           "observed_at": {
             "name": "Observed at"
+          },
+          "exhausted": {
+            "name": "Exhausted for the day"
           }
         }
       },
@@ -383,6 +392,9 @@
           },
           "observed_at": {
             "name": "Observed at"
+          },
+          "exhausted": {
+            "name": "Exhausted for the day"
           }
         }
       },
@@ -684,16 +696,15 @@
     },
     "refresh_failed": {
       "message": "The refresh failed: {error}"
+    },
+    "stop_polling_off": {
+      "message": "Polling is off for every stop asked for: turn its “Polling” switch on first."
     }
   },
   "issues": {
     "quota_low": {
       "title": "PRIM quota running low ({api})",
       "description": "{remaining} of {limit} daily requests left. Polling is slowed down to last until {until}. Lower the number of platforms or lines, or widen the intervals in the options."
-    },
-    "quota_exhausted": {
-      "title": "PRIM quota exhausted ({api})",
-      "description": "PRIM refuses {api} requests until its daily quota is renewed. The integration retries on its own; other data keep updating."
     },
     "collector_migration": {
       "title": "Let the integration choose when to poll PRIM",

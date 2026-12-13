@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import timedelta
 from typing import Any
+from unittest.mock import patch
 
 from freezegun.api import FrozenDateTimeFactory
 import pytest
@@ -155,23 +156,107 @@ async def test_off_from_the_store_costs_nothing_at_setup(
     assert hass.states.get(NEXT).attributes["sync_mode"] == "off"
 
 
-@pytest.mark.parametrize(
-    "data",
-    [None, "garbage", {"mode": "sideways", "until": 3, "duration": "x"}],
-)
-async def test_unreadable_store_gives_on(
+async def test_no_store_gives_on(
     hass: HomeAssistant,
     servers: FakeServers,
     entry: MockConfigEntry,
     hass_storage: dict[str, Any],
-    data: Any,
 ) -> None:
-    _store(hass_storage, entry.entry_id, data)
+    """No store at all: an entry that never chose polls as before."""
+    _store(hass_storage, entry.entry_id, None)
     await _setup(hass, entry)
     sync = entry.runtime_data.sync
     assert sync.mode == "on"
     assert sync.duration == 90
     assert servers.calls_to("stop-monitoring")
+
+
+@pytest.mark.parametrize(
+    "data",
+    ["garbage", {"mode": "sideways", "until": 3, "duration": "x"}],
+)
+async def test_unreadable_store_gives_off(
+    hass: HomeAssistant,
+    servers: FakeServers,
+    entry: MockConfigEntry,
+    hass_storage: dict[str, Any],
+    data: Any,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A store present but unreadable may have said off: off, no request."""
+    _store(hass_storage, entry.entry_id, data)
+    await _setup(hass, entry)
+    sync = entry.runtime_data.sync
+    assert sync.mode == "off"
+    assert sync.duration == 90
+    assert servers.calls == []
+    assert "Sync state unreadable" in caplog.text
+    # Never what the store held.
+    assert "sideways" not in caplog.text
+    assert "garbage" not in caplog.text
+
+
+async def test_store_of_a_newer_version_gives_off(
+    hass: HomeAssistant,
+    servers: FakeServers,
+    entry: MockConfigEntry,
+    hass_storage: dict[str, Any],
+) -> None:
+    hass_storage[f"{DOMAIN}.{entry.entry_id}.sync"] = {
+        "version": 99,
+        "minor_version": 1,
+        "key": f"{DOMAIN}.{entry.entry_id}.sync",
+        "data": {"mode": "on"},
+    }
+    await _setup(hass, entry)
+    assert entry.runtime_data.sync.mode == "off"
+    assert servers.calls == []
+
+
+async def test_corrupt_store_file_gives_off(
+    hass: HomeAssistant,
+    servers: FakeServers,
+    entry: MockConfigEntry,
+) -> None:
+    """The file is there but Home Assistant could not read it (moved aside)."""
+    with patch("custom_components.idf_mobilite.sync.os.path.exists", return_value=True):
+        await _setup(hass, entry)
+    assert entry.runtime_data.sync.mode == "off"
+    assert servers.calls == []
+
+
+@pytest.mark.parametrize(
+    "until", [3, "tea time", "2026-12-14T09:00:00", "9999-12-31T23:59:00+00:00"]
+)
+async def test_unusable_stored_end_gives_off(
+    hass: HomeAssistant,
+    servers: FakeServers,
+    entry: MockConfigEntry,
+    hass_storage: dict[str, Any],
+    until: Any,
+) -> None:
+    _store(hass_storage, entry.entry_id, {"mode": "timed", "until": until})
+    await _setup(hass, entry)
+    assert entry.runtime_data.sync.mode == "off"
+    assert servers.calls == []
+
+
+async def test_stored_end_too_far_gives_off(
+    hass: HomeAssistant,
+    servers: FakeServers,
+    entry: MockConfigEntry,
+    hass_storage: dict[str, Any],
+) -> None:
+    """An end no activation can reach (a store edited by hand): off."""
+    _store(
+        hass_storage,
+        entry.entry_id,
+        {"mode": "timed", "until": "9999-12-31T23:59:00+00:00"},
+    )
+    await _setup(hass, entry)
+    assert entry.runtime_data.sync.mode == "off"
+    assert entry.runtime_data.sync.until is None
+    assert servers.calls == []
 
 
 async def test_timed_end_past_at_setup_gives_off(
@@ -256,7 +341,9 @@ async def test_activate_rules(
     assert sync.until is not None and sync.until - dt_util.utcnow() <= timedelta(
         minutes=10
     )
-    # Until a time of day, or a date and time.
+    # Until a time of day, or a date and time. Two hours later must stay on
+    # the same local day: frozen far from midnight.
+    freezer.move_to("2026-12-14 10:00:00+00:00")
     later = dt_util.as_local(dt_util.utcnow() + timedelta(hours=2))
     await activate(until=later.strftime("%H:%M:%S"), extend=False)
     assert sync.until is not None
@@ -462,7 +549,9 @@ async def test_resume_fires_what_started_meanwhile(
     servers.feed = line_disruption()
     for _ in range(15):
         await _advance(hass, freezer, 60)
-    assert fired == []
+    # Only a time_to_leave owed after a leave_soon may fire meanwhile.
+    assert {e.data["event_type"] for e in fired} <= {"time_to_leave"}
+    fired.clear()
     await _select(hass, entry, "on")
     await _advance(hass, freezer, 60)
     disruptions = [

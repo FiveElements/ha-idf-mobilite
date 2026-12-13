@@ -1,8 +1,15 @@
-"""Repair issues: a PRIM quota running low, or exhausted for the day."""
+"""Repair issues: a PRIM quota running low (exhausted for the day included).
+
+An exhausted quota calls for the same action as a low one (fewer quays or
+lines, wider intervals): one issue, quota_low, whose remaining count says
+0, and a warning in the log. A repair issue that asks nothing of the user
+would only be noise.
+"""
 
 from __future__ import annotations
 
 from collections.abc import Callable
+import logging
 from typing import Final
 
 from homeassistant.core import HomeAssistant, callback
@@ -11,6 +18,8 @@ from homeassistant.util import dt as dt_util
 
 from .api import API_NAMES, ApiName, QuotaTracker
 from .const import DOMAIN
+
+_LOGGER = logging.getLogger(__name__)
 
 # Raised below LOW_SHARE of the daily quota, lifted above CLEAR_SHARE: the
 # gap keeps an issue from blinking at each request around the threshold.
@@ -34,6 +43,9 @@ class QuotaIssues:
         self.entry_id = entry_id
         self.quota = quota
         self._raised: set[str] = set()
+        # What each raised issue says: raised again when it changes.
+        self._placeholders: dict[str, dict[str, str]] = {}
+        self._exhausted: set[ApiName] = set()
 
     def issue_id(self, kind: str, api: ApiName) -> str:
         """Return the id of an issue of this entry."""
@@ -49,6 +61,7 @@ class QuotaIssues:
             for issue_id in self._raised:
                 ir.async_delete_issue(self.hass, DOMAIN, issue_id)
             self._raised.clear()
+            self._placeholders.clear()
 
         return stop
 
@@ -66,8 +79,13 @@ class QuotaIssues:
                 else None
             )
             low_id = self.issue_id("quota_low", api)
-            low = (share is not None and share < LOW_SHARE) or stretch > 1
-            cleared = (share is None or share > CLEAR_SHARE) and stretch <= 1
+            exhausted = self.quota.daily_blocked(api)
+            low = (share is not None and share < LOW_SHARE) or stretch > 1 or exhausted
+            cleared = (
+                (share is None or share > CLEAR_SHARE)
+                and stretch <= 1
+                and not exhausted
+            )
             placeholders = {
                 "api": API_LABELS[api],
                 "remaining": str(
@@ -78,21 +96,24 @@ class QuotaIssues:
                     "%H:%M"
                 ),
             }
-            if low and low_id not in self._raised:
+            if exhausted and api not in self._exhausted:
+                _LOGGER.warning(
+                    "PRIM daily quota of %s exhausted: retried later on its own",
+                    API_LABELS[api],
+                )
+            if exhausted:
+                self._exhausted.add(api)
+            else:
+                self._exhausted.discard(api)
+            if low and (
+                low_id not in self._raised
+                or self._placeholders.get(low_id) != placeholders
+            ):
+                # Raised again when its figures or its end change: "until"
+                # must not keep the hour of the first time.
                 self._raise(low_id, "quota_low", ir.IssueSeverity.WARNING, placeholders)
             elif cleared and low_id in self._raised:
                 self._lift(low_id)
-            exhausted_id = self.issue_id("quota_exhausted", api)
-            if self.quota.daily_blocked(api):
-                if exhausted_id not in self._raised:
-                    self._raise(
-                        exhausted_id,
-                        "quota_exhausted",
-                        ir.IssueSeverity.ERROR,
-                        placeholders,
-                    )
-            elif exhausted_id in self._raised:
-                self._lift(exhausted_id)
 
     def _raise(
         self,
@@ -112,8 +133,10 @@ class QuotaIssues:
             translation_placeholders=placeholders,
         )
         self._raised.add(issue_id)
+        self._placeholders[issue_id] = placeholders
 
     def _lift(self, issue_id: str) -> None:
         """Delete an issue."""
         ir.async_delete_issue(self.hass, DOMAIN, issue_id)
         self._raised.discard(issue_id)
+        self._placeholders.pop(issue_id, None)

@@ -2,7 +2,7 @@ rules:
   # Bronze
   action-setup:
     status: done
-    comment: get_departures, refresh, watch and reset_learning are registered in async_setup, so they exist (and answer a translated error) before any entry loads.
+    comment: get_departures, refresh, watch, reset_learning, activate and deactivate are registered in async_setup, so they exist (and answer a translated error) before any entry loads.
   appropriate-polling:
     status: done
     comment: Smart collection gives each stop a level from local signals (demand entities, presence zone, learnt habits, watch action, explicit requests, automations reading it) and polls hot stops at the departures interval (60 s by default), warm every 2 min, cold every 15 min, suspended never (balanced mode; economy and responsive modes); a stop with no signal configured polls as before. Adaptive stretching, jitter, at most 4 polls per wake-up, a uniform stretch to fit the daily quota; traffic messages come from one network-wide feed per instance following the highest level; system options can disable polling and homeassistant.update_entity refreshes on demand; boards are restored at start-up instead of polled.
@@ -17,7 +17,7 @@ rules:
     comment: No PyPI dependency; the PRIM and open data clients (api.py) are part of the integration and use aiohttp from Home Assistant.
   docs-actions:
     status: done
-    comment: docs/actions.md describes the four actions, their fields, responses and quota guards.
+    comment: docs/actions.md describes the six actions, their fields, responses, errors and quota guards.
   docs-high-level-description: done
   docs-installation-instructions: done
   docs-removal-instructions: done
@@ -28,13 +28,15 @@ rules:
   has-entity-name: done
   runtime-data: done
   test-before-configure: done
-  test-before-setup: done
+  test-before-setup:
+    status: done
+    comment: With the sync on, the first refresh calls stop-monitoring and a 401/403 starts reauthentication. With the sync off nothing is sent, on purpose, so a key revoked meanwhile is only seen at the first poll after the sync is turned on, which starts reauthentication at once (tested; docs/depannage.md).
   unique-config-entry: done
 
   # Silver
   action-exceptions:
     status: done
-    comment: Unknown device, unloaded entry, cooldown and quota pause raise translated ServiceValidationError, for every action.
+    comment: Unknown device, unloaded entry, cooldown, quota pause, sync off and stops whose polling is switched off raise translated ServiceValidationError, for every action concerned.
   config-entry-unloading: done
   docs-configuration-parameters: done
   docs-installation-parameters: done
@@ -77,7 +79,7 @@ rules:
     comment: The entry reconfigures its API key; each stop subentry reconfigures its name, line filter, number of departures, walk and smart collection signals.
   repair-issues:
     status: done
-    comment: quota_low and quota_exhausted tell the user the PRIM daily quota is short or spent; collector_migration offers smart collection, with a fix flow, to an entry whose polling is disabled and driven by automations; a rejected key goes through reauthentication.
+    comment: quota_low tells the user the PRIM daily quota is short or spent (a spent quota, which needs no action, is also logged once and shown as the exhausted attribute of its quota sensor); collector_migration offers smart collection, with a fix flow, to an entry whose polling is disabled and driven by automations; a rejected key goes through reauthentication.
   stale-devices:
     status: done
     comment: A device belongs to a stop subentry; deleting the subentry removes its device and entities.

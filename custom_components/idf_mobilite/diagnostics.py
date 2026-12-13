@@ -10,17 +10,29 @@ from homeassistant.const import CONF_API_KEY
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 
-from .const import CONF_QUAY_COORDS, CONF_WALK_MINUTES, CONTRACT_VERSION
+from .const import (
+    CONF_DEFAULT_PRESENCE_ZONE,
+    CONF_DEMAND_ENTITIES,
+    CONF_PRESENCE_ZONE,
+    CONF_QUAY_COORDS,
+    CONF_WALK_MINUTES,
+    CONTRACT_VERSION,
+)
 from .coordinator import IdfMobiliteConfigEntry
 
 # A stop near home says where home is: its coordinates, and the walking
 # distance and time to it, stay out of reports; so do whether someone is
-# home and when the stops were asked for (a routine). The origin zone's id
-# stays: it helps support and locates nothing.
+# home and when the stops were asked for (a routine); so do the presence
+# zones (a zone named after a workplace or a school says who goes there)
+# and the demand entities (their names say routines and people): only how
+# many there are. The walk's origin zone stays: it helps support, and is
+# home in nearly every case.
 TO_REDACT = {
     CONF_API_KEY,
     CONF_QUAY_COORDS,
     CONF_WALK_MINUTES,
+    CONF_PRESENCE_ZONE,
+    CONF_DEFAULT_PRESENCE_ZONE,
     "latitude",
     "longitude",
     "distance_m",
@@ -28,6 +40,20 @@ TO_REDACT = {
     "present",
     "explicit_at",
 }
+
+
+def _count_demand_entities(data: Any) -> Any:
+    """Replace every list of demand entities by its length, recursively."""
+    if isinstance(data, dict):
+        return {
+            key: len(value)
+            if key == CONF_DEMAND_ENTITIES and isinstance(value, list)
+            else _count_demand_entities(value)
+            for key, value in data.items()
+        }
+    if isinstance(data, list):
+        return [_count_demand_entities(item) for item in data]
+    return data
 
 
 async def async_get_config_entry_diagnostics(
@@ -38,7 +64,7 @@ async def async_get_config_entry_diagnostics(
     departures = runtime.departures
     now = dt_util.utcnow()
     return {
-        "entry": async_redact_data(entry.as_dict(), TO_REDACT),
+        "entry": _count_demand_entities(async_redact_data(entry.as_dict(), TO_REDACT)),
         "contract_version": CONTRACT_VERSION,
         "stops": [
             async_redact_data(asdict(stop), TO_REDACT) for stop in departures.stops()

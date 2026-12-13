@@ -149,7 +149,10 @@ Avec la synchronisation permanente, plutôt que de relever par automatisation, d
 l'arrêt une **entité de demande** (section « Collecte intelligente » de l'arrêt,
 voir [Configuration](configuration.md#collecte-intelligente)), par exemple un
 planning `schedule.trajets_du_matin` actif de 7 h à 9 h en semaine : l'arrêt est
-chaud pendant le planning, froid le reste du temps, sans une ligne de YAML.
+chaud pendant le planning, sans une ligne de YAML. Le reste du temps, il est
+tiède tant que quelqu'un est dans sa zone de présence (la zone « Maison » est
+pré-remplie pour un nouvel arrêt), froid sinon ; vider la zone de présence de
+l'arrêt pour qu'il soit froid hors du planning.
 
 ## Surveiller un arrêt avant de partir
 

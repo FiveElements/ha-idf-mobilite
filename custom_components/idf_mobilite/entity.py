@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from homeassistant.config_entries import ConfigSubentry
+from homeassistant.config_entries import ConfigEntry, ConfigSubentry
+from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -32,16 +33,29 @@ def walk_enabled(subentry: ConfigSubentry) -> bool:
     return WalkSettings.from_data(subentry.data.get(CONF_WALK)).enabled
 
 
-def api_device_info(entry_id: str) -> DeviceInfo:
+# model_id of the devices: the action and blueprint selectors offer the
+# stops alone (model_id stop), never the API device, which no stop action
+# accepts. model stays the stop's town, as before.
+MODEL_ID_STOP = "stop"
+MODEL_ID_API = "api"
+
+
+def api_device_info(hass: HomeAssistant, entry: ConfigEntry) -> DeviceInfo:
     """Return the device of an entry's API key (the quota sensors).
 
     It has no next_departure entity, so the cards never offer it as a stop.
+    Named "API PRIM" when the integration has one key: the entity ids of
+    that single key never change. With several keys each device is named
+    after its entry, or every entity of the second one would end in _2.
     """
+    named = len(hass.config_entries.async_entries(DOMAIN)) > 1
     return DeviceInfo(
-        identifiers={(DOMAIN, entry_id)},
-        translation_key="prim_api",
+        identifiers={(DOMAIN, entry.entry_id)},
+        translation_key="prim_api_named" if named else "prim_api",
+        translation_placeholders={"title": entry.title} if named else None,
         manufacturer=MANUFACTURER,
         model="PRIM",
+        model_id=MODEL_ID_API,
         entry_type=DeviceEntryType.SERVICE,
         configuration_url=PRIM_PORTAL_URL,
     )
@@ -62,7 +76,7 @@ class SyncEntity(Entity):
         self._sync = sync
         self._attr_unique_id = f"{entry_id}_{key}"
         self._attr_translation_key = key
-        self._attr_device_info = api_device_info(entry_id)
+        self._attr_device_info = api_device_info(sync.hass, sync.entry)
 
     async def async_added_to_hass(self) -> None:
         """Follow the sync."""
@@ -90,6 +104,7 @@ class IdfMobiliteEntity(CoordinatorEntity[DeparturesCoordinator]):
             name=subentry.title,
             manufacturer=MANUFACTURER,
             model=commune or None,
+            model_id=MODEL_ID_STOP,
             entry_type=DeviceEntryType.SERVICE,
             configuration_url=PRIM_PORTAL_URL,
         )

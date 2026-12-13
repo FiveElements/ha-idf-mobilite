@@ -10,8 +10,10 @@ parser returns. monitoring_ref_from_stop_id either raises ValueError or
 returns a SIRI reference ending with a colon. The walk helpers
 (walk.py) read any open data row without raising and only return
 positions within bounds; the event detector (events.py) never raises on
-what the parser returns. These modules are loaded by path: no Home
-Assistant is needed.
+what the parser returns, the leave targets included (leave, leaves, owed
+leaves after the sync stops), and what it saves is JSON that it reads
+back. The feed decoded from raw bytes is a well-formed index. These
+modules are loaded by path: no Home Assistant is needed.
 
 Random bytes rarely make a SIRI answer, so half the inputs are built from
 the real structure instead (visits, messages, Navitia line reports, the
@@ -310,15 +312,25 @@ def _check_board(departures: list[dict]) -> None:
     assert board.next_status(first) in (None, *board.NEXT_STATUSES)
 
 
-def _check_feed(feed: object, now: datetime) -> None:
-    """Assert the network feed gives well-formed messages."""
-    index = parser.parse_disruptions_bulk(feed)
+def _check_index(index: Any, now: datetime) -> list[dict]:
+    """Assert an index of the feed gives well-formed messages; return them."""
+    assert isinstance(index, parser.BulkIndex)
+    assert isinstance(index.disruptions, dict)
+    assert isinstance(index.by_line, dict)
+    assert all(isinstance(line, str) for line in index.by_line)
+    assert index.last_updated is None or isinstance(index.last_updated, datetime)
     stops = parser.bulk_stop_ids(["STIF:StopPoint:Q:900001:"])
-    messages = parser.bulk_messages(index, ["C01742"], stops, now)
+    messages = parser.bulk_messages(index, ["C01742", *index.by_line], stops, now)
     for msg in messages:
         _check_message(msg)
         assert msg["source"] == "bulk"
     assert board.traffic_status(messages) in board.TRAFFIC_STATUSES
+    return messages
+
+
+def _check_feed(feed: object, now: datetime) -> list[dict]:
+    """Assert the network feed gives well-formed messages; return them."""
+    return _check_index(parser.parse_disruptions_bulk(feed), now)
 
 
 def _check_walk(fdp: atheris.FuzzedDataProvider, departures: list[dict]) -> None:
@@ -340,13 +352,55 @@ def _check_walk(fdp: atheris.FuzzedDataProvider, departures: list[dict]) -> None
     assert target is None or target["leave_at"] is not None
 
 
-def _check_events(departures: list[dict], messages: list[dict]) -> None:
-    """Assert the event detector accepts what the parsers return."""
-    detector = events.EventDetector()
-    for _ in range(2):
-        for kind, data in detector.evaluate(departures, messages, NOW):
+def _leave_target(fdp: atheris.FuzzedDataProvider, dep: dict) -> dict:
+    """Return a departure as the coordinator passes it to _check_leave."""
+    target = {**dep}
+    for key in ("leave_in", "warn_before"):
+        target[key] = fdp.ConsumeIntInRange(-5, 30) if fdp.ConsumeBool() else _leaf(fdp)
+    target["late"] = fdp.ConsumeBool() if fdp.ConsumeBool() else _leaf(fdp)
+    target["observed_at"] = (
+        (NOW - timedelta(minutes=fdp.ConsumeIntInRange(0, 10))).isoformat()
+        if fdp.ConsumeBool()
+        else _leaf(fdp)
+    )
+    for key in ("leave_at", "walk_time", "departure_time", "line_name"):
+        target[key] = _leaf(fdp)
+    return target
+
+
+def _check_events(
+    fdp: atheris.FuzzedDataProvider, departures: list[dict], messages: list[dict]
+) -> None:
+    """Assert the event detector accepts what the parsers return.
+
+    With leave targets built from those departures (leave and leaves), the
+    owed leaves of a sync turned off, and a save read back after a restart.
+    """
+    detector = events.EventDetector(delay_threshold=fdp.ConsumeIntInRange(-1, 10))
+    for _ in range(3):
+        targets = [_leave_target(fdp, dep) for dep in departures[:5]]
+        found = detector.evaluate(
+            departures,
+            messages,
+            NOW,
+            messages_failed=fdp.ConsumeBool(),
+            leave=targets[0] if targets and fdp.ConsumeBool() else None,
+            leaves=targets[1:],
+        )
+        found += detector.owed_leaves(targets, NOW)
+        for kind, data in found:
             assert kind in events.EVENT_TYPES
             assert isinstance(data, dict)
+            if kind in ("leave_soon", "time_to_leave"):
+                assert isinstance(data["warned"], bool)
+                assert isinstance(data["late"], bool)
+    saved = json.loads(json.dumps(detector.dump(NOW)))
+    restored = events.EventDetector.restore(saved, NOW + timedelta(minutes=1))
+    assert restored is not None
+    for kind, _data in restored.evaluate(departures, messages, NOW):
+        assert kind in events.EVENT_TYPES
+    other = events.EventDetector.restore(_leaf(fdp), NOW)
+    assert other is None or isinstance(other, events.EventDetector)
 
 
 def test_one_input(data: bytes) -> None:
@@ -369,15 +423,16 @@ def test_one_input(data: bytes) -> None:
         feed = {"disruptions": value, "lines": value}
         for dep in parser.parse_stop_monitoring(value, now, grace=grace):
             _check_departure(dep)
-        parser.parse_disruptions_bulk_bytes(raw.encode())
+        _check_index(parser.parse_disruptions_bulk_bytes(raw.encode()), now)
 
     parsed = parser.parse_stop_monitoring(departures, now, grace=grace)
     for dep in parsed:
         _check_departure(dep)
     _check_board(parsed)
     _check_walk(fdp, parsed)
-    _check_feed(feed, now)
-    _check_events(parsed, parser.parse_general_messages(general, now, None))
+    # The messages the coordinator really compares: the network feed's
+    # (general-message is no longer polled).
+    _check_events(fdp, parsed, _check_feed(feed, now))
     for line_id in (None, "C01742"):
         for msg in parser.parse_general_messages(general, now, line_id):
             _check_message(msg)

@@ -9,7 +9,7 @@ blueprint:
   domain: automation
   source_url: https://github.com/FiveElements/ha-idf-mobilite/blob/main/blueprints/automation/idf_mobilite/synchro_trajet.yaml
   homeassistant:
-    min_version: "2026.12.0"
+    min_version: "2026.12.2"
   input:
     entry:
       name: Clé API
@@ -28,6 +28,7 @@ blueprint:
           multiple: true
           filter:
             - integration: idf_mobilite
+              model_id: stop
     after:
       name: Début de la plage
       default: "07:15:00"
@@ -80,6 +81,11 @@ conditions:
     weekday: !input days
 
 actions:
+  # A restart a minute before the end may run this after it: activate would
+  # refuse an end already past. Checked again here, and an error left over
+  # (the end passed in between) does not fail the automation.
+  - condition: template
+    value_template: "{{ now() < today_at(before) }}"
   # config_entry_id and device_id cannot go together: the stops name their
   # key.
   - if:
@@ -87,11 +93,13 @@ actions:
         value_template: "{{ stops | count > 0 }}"
     then:
       - action: idf_mobilite.activate
+        continue_on_error: true
         data:
           device_id: "{{ stops }}"
           until: "{{ before }}"
     else:
       - action: idf_mobilite.activate
+        continue_on_error: true
         data:
           config_entry_id: "{{ entry }}"
           until: "{{ before }}"

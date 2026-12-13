@@ -6,6 +6,7 @@ from datetime import timedelta
 import json
 
 from freezegun.api import FrozenDateTimeFactory
+import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from custom_components.idf_mobilite.const import CONF_QUAY_COORDS, DOMAIN
@@ -120,22 +121,40 @@ async def test_quota_low_issue_hysteresis(
     assert registry.async_get_issue(DOMAIN, issue_id) is None
 
 
-async def test_quota_exhausted_issue(
+async def test_quota_exhausted_is_a_low_quota(
     hass: HomeAssistant,
     servers: FakeServers,
     loaded: MockConfigEntry,
     freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
-    issue_id = f"quota_exhausted_stop_monitoring_{loaded.entry_id}"
+    """An exhausted quota asks what a low one asks: one issue, quota_low."""
+    low_id = f"quota_low_stop_monitoring_{loaded.entry_id}"
     registry = ir.async_get(hass)
     servers.set("stop-monitoring", (429, {}, {"x-ratelimit-remaining-day": "0"}))
     await _refresh(hass, freezer, 61, loaded)
-    issue = registry.async_get_issue(DOMAIN, issue_id)
+    issue = registry.async_get_issue(DOMAIN, low_id)
     assert issue is not None
-    assert issue.severity is ir.IssueSeverity.ERROR
+    assert issue.severity is ir.IssueSeverity.WARNING
+    assert issue.translation_placeholders["remaining"] == "0"
+    # No issue that asks nothing of the user; a warning in the log instead.
+    assert (
+        registry.async_get_issue(
+            DOMAIN, f"quota_exhausted_stop_monitoring_{loaded.entry_id}"
+        )
+        is None
+    )
+    assert "daily quota of stop-monitoring exhausted" in caplog.text
+    # The sensor writes at most once a minute.
+    freezer.tick(timedelta(seconds=61))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    state = hass.states.get("sensor.prim_api_quota_left_departures")
+    assert state.attributes["exhausted"] is True
     servers.overrides.clear()
     await _refresh(hass, freezer, 15 * 60, loaded)
-    assert registry.async_get_issue(DOMAIN, issue_id) is None
+    assert registry.async_get_issue(DOMAIN, low_id) is None
+    assert not loaded.runtime_data.quota.daily_blocked("stop_monitoring")
 
 
 async def test_diagnostics_include_quota_without_secrets(

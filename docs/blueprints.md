@@ -4,7 +4,9 @@ Trois blueprints d'automatisation sont livrés dans le dépôt
 (`blueprints/automation/idf_mobilite/`). Ils désignent l'arrêt par son
 **appareil** et s'appuient sur les [événements](entites.md#evenements) de
 l'intégration (type `idf_mobilite_event` sur le bus) : aucun identifiant
-d'entité à recopier, quelle que soit la langue.
+d'entité à recopier, quelle que soit la langue. Ils demandent Home Assistant
+2026.12.2 ou plus récent, et leur sélecteur d'appareil ne propose que les
+arrêts (pas l'appareil « API PRIM »).
 
 ## Alerte de départ IDF
 
@@ -20,7 +22,7 @@ trajet (aucun événement n'est émis quand la synchronisation est désactivée)
 | --- | --- | --- |
 | Arrêt | | Appareil de l'arrêt. |
 | Avance (minutes) | 0 | 0 : à l'heure de départ conseillée (`time_to_leave`). Plus : autant de minutes avant, au plus tôt à l'« Avertissement » de l'arrêt (`leave_soon`, puis attente). |
-| Ligne | toutes | Indice (`T9`, `RER Z`) ou identifiant IDFM. |
+| Ligne | toutes | Indice (`T9`, `RER Z`), nom de ligne ou identifiant IDFM (`C09001`), casse indifférente. |
 | Destination | toutes | Partie du nom de la destination. |
 | Jours | tous | Jours où l'alerte est active. |
 | Conditions (planning, présence) | aucune | Entités qui doivent être `on` ou `home` : planning, personne, interrupteur virtuel… |
@@ -28,6 +30,9 @@ trajet (aucun événement n'est émis quand la synchronisation est désactivée)
 | Autres actions | aucune | Actions en plus (service `notify.mobile_app_…`, annonce vocale…), avec les variables `title` et `message`. |
 
 Message : « T9 vers Terminus Nord à 08:20 : 8 min à pied, partez maintenant. »
+Avec une avance, il donne le temps qui reste vraiment : « partez dans 5 min »
+(le plus petit de l'avance et du « Partir dans » du passage), ou « partez
+maintenant » quand il ne reste rien.
 
 L'événement est émis une fois **pour chaque passage** à venir, pas seulement
 pour le prochain atteignable : filtrée sur un bus, l'alerte se déclenche pour
@@ -38,6 +43,19 @@ l'« Avertissement » réglé dans l'arrêt (5 min par défaut) : pour une avanc
 10 min, réglez l'avertissement à 10 min ou plus. Un passage apparu
 directement à son heure de départ (pas de `leave_soon` avant) déclenche quand
 même l'alerte, avec « partez maintenant ».
+
+Avec une avance, l'alerte attend le `time_to_leave` du même passage (même
+arrêt, même course, même heure théorique) au plus jusqu'à l'heure prévue : si
+le bus est annoncé plus tôt entre-temps, l'alerte part aussitôt avec
+« partez maintenant », une seule fois. Un passage avancé **après** l'envoi de
+l'alerte donne un second message « partez maintenant ». Un `time_to_leave`
+rattrapé (`late`, l'heure conseillée est passée entre deux relevés) est aussi
+annoncé.
+
+Une automatisation qui lit un arrêt le rend au moins tiède (voir [Collecte
+intelligente](configuration.md#collecte-intelligente)) : avec la
+synchronisation permanente, l'arrêt d'une alerte de départ activée est relevé
+toutes les 2 min au moins (mode équilibré), même hors des jours choisis.
 
 Autre approche, sans blueprint : un déclencheur horaire sur le capteur « Heure
 de départ conseillée » avec un décalage (voir les [exemples](exemples.md#partir-a-pied-a-temps)).
@@ -52,7 +70,7 @@ l'arrêt, seulement pendant la plage horaire du trajet.
 | Entrée | Défaut | Rôle |
 | --- | --- | --- |
 | Arrêt | | Appareil de l'arrêt. |
-| Ligne surveillée | toutes | Indice (`T9`, `RER Z`) ou identifiant IDFM. |
+| Ligne surveillée | toutes | Indice (`T9`, `RER Z`) ou identifiant IDFM, casse indifférente. |
 | Début / fin de la plage | 06:30 – 09:30 | Plage horaire du trajet. |
 | Synchroniser pendant la plage | non | Active la [synchronisation](configuration.md#synchronisation-situationnelle) de la clé de l'arrêt du début à la fin de la plage (`idf_mobilite.activate`), y compris après un redémarrage pendant la plage. |
 | Jours | tous | Jours où l'alerte est active. |
@@ -79,7 +97,9 @@ requête n'est envoyée.
 | Jours | du lundi au vendredi | Jours où la plage s'applique. |
 
 Un redémarrage de Home Assistant pendant la plage relance la synchronisation
-jusqu'à la fin de la plage (elle est aussi enregistrée et reprend seule).
+jusqu'à la fin de la plage (elle est aussi enregistrée et reprend seule). Un
+redémarrage dans la dernière minute de la plage ne lève pas d'erreur : rien
+n'est activé une fois la fin passée.
 
 ## Installation manuelle
 

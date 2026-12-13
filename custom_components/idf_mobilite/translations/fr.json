@@ -234,6 +234,9 @@
   "device": {
     "prim_api": {
       "name": "API PRIM"
+    },
+    "prim_api_named": {
+      "name": "API PRIM ({title})"
     }
   },
   "entity": {
@@ -317,6 +320,9 @@
           },
           "observed_at": {
             "name": "Relevé à"
+          },
+          "exhausted": {
+            "name": "Épuisé pour la journée"
           }
         }
       },
@@ -350,6 +356,9 @@
           },
           "observed_at": {
             "name": "Relevé à"
+          },
+          "exhausted": {
+            "name": "Épuisé pour la journée"
           }
         }
       },
@@ -383,6 +392,9 @@
           },
           "observed_at": {
             "name": "Relevé à"
+          },
+          "exhausted": {
+            "name": "Épuisé pour la journée"
           }
         }
       },
@@ -684,16 +696,15 @@
     },
     "refresh_failed": {
       "message": "L'actualisation a échoué : {error}"
+    },
+    "stop_polling_off": {
+      "message": "L'interrogation est désactivée pour tous les arrêts demandés : rallumez d'abord leur interrupteur « Interrogation »."
     }
   },
   "issues": {
     "quota_low": {
       "title": "Quota PRIM bientôt épuisé ({api})",
       "description": "Il reste {remaining} requêtes sur {limit} par jour. L'interrogation est ralentie pour tenir jusqu'à {until}. Réduisez le nombre de quais ou de lignes, ou allongez les intervalles dans les options."
-    },
-    "quota_exhausted": {
-      "title": "Quota PRIM épuisé ({api})",
-      "description": "PRIM refuse les requêtes {api} jusqu'au renouvellement du quota journalier. L'intégration réessaie seule ; les autres données continuent de se mettre à jour."
     },
     "collector_migration": {
       "title": "Laisser l'intégration choisir quand interroger PRIM",

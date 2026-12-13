@@ -9,6 +9,7 @@ import json
 from typing import Any
 from unittest.mock import patch
 
+from freezegun.api import FrozenDateTimeFactory
 from multidict import CIMultiDict
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
@@ -300,6 +301,8 @@ class Call:
     url: URL
     params: dict[str, str]
     headers: dict[str, str]
+    # Every other option of the GET (allow_redirects, timeout…).
+    options: dict[str, Any] = field(default_factory=dict)
 
 
 type Reply = tuple[int, Any] | tuple[int, Any, dict[str, str]]
@@ -445,7 +448,7 @@ class FakeSession:
         **options: Any,
     ) -> FakeResponse:
         """Answer one GET."""
-        call = Call(URL(url), dict(params or {}), dict(headers or {}))
+        call = Call(URL(url), dict(params or {}), dict(headers or {}), dict(options))
         self.servers.calls.append(call)
         reply = self.servers.handle(call)
         quota = self.servers.headers_for(call)
@@ -547,11 +550,22 @@ def entry() -> MockConfigEntry:
     )
 
 
+# Where the clock of the tests that load the integration stands: a Monday
+# morning in Paris, far from midnight in any time zone the tests use (UTC,
+# Europe/Paris, US/Pacific is 02:00), so no daily counter rolls over and no
+# minute tick of the real clock slips in.
+FROZEN_NOW = "2026-12-14T10:00:00+00:00"
+
+
 @pytest.fixture
 async def loaded(
-    hass: HomeAssistant, servers: FakeServers, entry: MockConfigEntry
+    hass: HomeAssistant,
+    servers: FakeServers,
+    entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
 ) -> AsyncIterator[MockConfigEntry]:
-    """Set up the integration with the fake servers."""
+    """Set up the integration with the fake servers, the clock frozen."""
+    freezer.move_to(FROZEN_NOW)
     await set_home(hass)
     entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(entry.entry_id)

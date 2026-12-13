@@ -69,18 +69,26 @@
       }
     },
     "traffic_status": {
-      "type": "string",
+      "type": [
+        "string",
+        "null"
+      ],
       "enum": [
         "ok",
         "info",
         "warn",
-        "stop"
+        "stop",
+        null
       ],
-      "description": "v0.2.0. Worst status of the stop's lines."
+      "description": "v0.2.0. Worst status of the stop's lines. Null (v0.6.0) while the stop has no board: never polled, or every answer too old (last_update null)."
     },
     "polling": {
       "type": "boolean",
-      "description": "v0.2.0. False when automatic polling is off, or the stop's polling switch is off."
+      "description": "v0.2.0. False when the stop is not polled: automatic polling disabled in the entry's system options, the stop's polling switch off, or the stop suspended (sync off, nobody around, quota). See system_polling for the system options alone."
+    },
+    "system_polling": {
+      "type": "boolean",
+      "description": "v0.6.0. True unless polling is disabled in the entry's system options (pref_disable_polling). Always published by v0.6.0 and later; absent before."
     },
     "next_poll": {
       "type": [
@@ -583,14 +591,18 @@
           "pattern": "^#[0-9A-Fa-f]{6}$"
         },
         "traffic_status": {
-          "type": "string",
+          "type": [
+            "string",
+            "null"
+          ],
           "enum": [
             "ok",
             "info",
             "warn",
-            "stop"
+            "stop",
+            null
           ],
-          "description": "v0.2.0. Status of the line from its messages."
+          "description": "v0.2.0. Status of the line from its messages. Null (v0.6.0) while the stop has no board (last_update null)."
         }
       }
     }
@@ -773,6 +785,7 @@
       "errors": [],
       "traffic_status": "stop",
       "polling": true,
+      "system_polling": true,
       "next_poll": "2026-12-12T08:01:00+00:00",
       "walk": {
         "minutes": 8,

@@ -30,3 +30,4 @@ updates:
       # would make local and CI runs disagree.
       - dependency-name: mypy
       - dependency-name: pytest-cov
+      - dependency-name: jsonschema

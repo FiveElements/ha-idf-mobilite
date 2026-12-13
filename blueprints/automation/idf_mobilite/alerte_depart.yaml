@@ -12,7 +12,7 @@ blueprint:
   domain: automation
   source_url: https://github.com/FiveElements/ha-idf-mobilite/blob/main/blueprints/automation/idf_mobilite/alerte_depart.yaml
   homeassistant:
-    min_version: "2026.12.0"
+    min_version: "2026.12.2"
   input:
     stop:
       name: Arrêt
@@ -21,12 +21,16 @@ blueprint:
         device:
           filter:
             - integration: idf_mobilite
+              model_id: stop
     advance:
       name: Avance (minutes)
       description: >-
         0 : l'alerte part à l'heure de départ conseillée. Plus : elle part
         autant de minutes avant, au plus tôt à l'« Avertissement » réglé dans
-        l'arrêt (5 min par défaut).
+        l'arrêt (5 min par défaut) ; le message dit alors le temps qui reste
+        vraiment. Un passage avancé entre-temps fait partir l'alerte aussitôt
+        (« partez maintenant ») ; un passage avancé après l'alerte donne un
+        second message « partez maintenant ».
       default: 0
       selector:
         number:
@@ -38,8 +42,9 @@ blueprint:
     line:
       name: Ligne
       description: >-
-        Indice (T9, RER Z) ou identifiant IDFM (C09001). Vide : toutes les
-        lignes de l'arrêt (ou les « Lignes pour les alertes » de l'arrêt).
+        Indice (T9, RER Z, Z) ou identifiant IDFM (C09001), sans tenir compte
+        des majuscules. Vide : toutes les lignes de l'arrêt (ou les « Lignes
+        pour les alertes » de l'arrêt).
       default: ""
       selector:
         text: {}
@@ -134,20 +139,25 @@ conditions:
   - condition: time
     weekday: !input days
   # Without advance, the alert waits for time_to_leave; with one, it starts
-  # from leave_soon and waits for the right minute, or takes a time_to_leave
-  # that came without a leave_soon (a departure first seen at its leaving
-  # time): never two alerts for one departure.
+  # from leave_soon and waits for the right minute. It also takes a
+  # time_to_leave that came without a leave_soon (a departure first seen at
+  # its leaving time), and a late one (the departure came earlier than when
+  # its leave_soon was sent): the run waiting for that departure then stops
+  # without a word, so one departure gets one alert.
   - condition: template
     value_template: >-
       {{ (trigger.id == 'soon' and advance | int(0) > 0)
          or (trigger.id == 'now'
              and (advance | int(0) == 0
-                  or not (departure.warned | default(true)))) }}
+                  or not (departure.warned | default(true))
+                  or (departure.late | default(false)))) }}
   - condition: template
     value_template: >-
       {{ line == ''
          or (departure.line | string | lower) == (line | lower)
-         or (departure.line_id | string) == line }}
+         or (departure.line_name | default('', true) | string | lower)
+            == (line | lower)
+         or (departure.line_id | string | lower) == (line | lower) }}
   - condition: template
     value_template: >-
       {{ destination == ''
@@ -157,15 +167,50 @@ conditions:
       {{ condition_entities | reject('is_state', ['on', 'home']) | list | count == 0 }}
 
 actions:
-  - delay:
-      minutes: "{{ [(departure.leave_in | int(0)) - (advance | int(0)), 0] | max }}"
   - variables:
+      wait_minutes: >-
+        {{ [(departure.leave_in | int(0)) - (advance | int(0)), 0] | max
+           if trigger.id == 'soon' else 0 }}
+      caught_up: false
+      caught_late: false
+  # Waits for the right minute, unless the departure's time_to_leave comes
+  # first (it was announced earlier): no alert at a minute already gone.
+  - if:
+      - condition: template
+        value_template: "{{ wait_minutes | int(0) > 0 }}"
+    then:
+      - wait_for_trigger:
+          - trigger: event
+            event_type: idf_mobilite_event
+            event_data:
+              device_id: !input stop
+              event_type: time_to_leave
+              journey_ref: "{{ departure.journey_ref }}"
+              aimed: "{{ departure.aimed }}"
+              line_id: "{{ departure.line_id }}"
+        timeout:
+          minutes: "{{ wait_minutes | int(0) }}"
+        continue_on_timeout: true
+      - variables:
+          caught_up: "{{ wait.trigger is not none }}"
+          caught_late: >-
+            {{ wait.trigger is not none
+               and (wait.trigger.event.data.late | default(false)) }}
+  # A late time_to_leave is alerted by its own run.
+  - condition: template
+    value_template: "{{ not caught_late }}"
+  - variables:
+      # The minutes really left: never the advance set when the warning
+      # came later than that.
+      left: >-
+        {{ 0 if trigger.id == 'now' or caught_up
+           else [advance | int(0), departure.leave_in | int(0)] | min }}
       title: "Partir pour le {{ departure.line }}"
       message: >-
         {{ departure.line }} vers {{ departure.destination }} à
         {{ departure.departure_time }} : {{ departure.walk_time }} min à pied,
-        {{ 'partez maintenant' if advance | int(0) == 0 or trigger.id == 'now'
-           else 'partez dans ' ~ (advance | int(0)) ~ ' min' }}.
+        {{ 'partez maintenant' if left | int(0) == 0
+           else 'partez dans ' ~ (left | int(0)) ~ ' min' }}.
   - if:
       - condition: template
         value_template: "{{ notify_targets | count > 0 }}"

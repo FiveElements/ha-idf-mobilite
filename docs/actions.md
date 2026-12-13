@@ -28,6 +28,7 @@ Réponse :
       "contract_version": 1,
       "last_update": "2026-12-12T07:58:00+00:00",
       "polling": true,
+      "system_polling": true,
       "sync_mode": "timed",
       "sync_until": "2026-12-12T09:00:00+00:00",
       "traffic_status": "ok",
@@ -45,11 +46,16 @@ Réponse :
 Les départs ont les clés de l'attribut [`departures`](entites.md#departures),
 plus `minutes` (minutes entières avant le départ, au moment de l'appel).
 `sync_mode` et `sync_until` donnent l'état de la
-[synchronisation](configuration.md#synchronisation-situationnelle) de la clé.
+[synchronisation](configuration.md#synchronisation-situationnelle) de la clé,
+`system_polling` vaut `false` quand l'interrogation est désactivée dans les
+options système de l'entrée, et `traffic_status` vaut `null` tant que
+l'arrêt n'a jamais été relevé.
 
 Erreurs : un appareil qui n'est pas un arrêt de l'intégration (l'appareil « API
 PRIM » compris) ou une entrée non chargée lèvent une erreur de validation
-traduite.
+traduite. Le sélecteur d'appareil de l'interface ne propose d'ailleurs que les
+arrêts (identifiant de modèle `stop`), pour cette action comme pour
+`refresh`, `watch` et `reset_learning`.
 
 Exemple :
 
@@ -85,6 +91,8 @@ Garde-fous de quota, sous forme d'erreurs traduites :
 - **moins de 20 s** après le dernier relevé : refusé (`refresh_too_soon`) ;
   une automatisation en boucle ne peut pas dépasser trois relevés par minute.
   Avec `device_id`, un quai relevé il y a moins de 20 s est simplement sauté ;
+- tous les arrêts visés ont leur interrupteur d'interrogation coupé : refusé
+  (`stop_polling_off`), sans aucune requête ;
 - pendant une **pause demandée par PRIM** (réponse 429 sur les départs) :
   refusé (`rate_limited`), avec l'heure de reprise ;
 - [synchronisation](configuration.md#synchronisation-situationnelle)
@@ -96,14 +104,16 @@ d'un succès silencieux. Sans aucune entrée chargée, l'action échoue
 (`entry_not_loaded`).
 
 Un arrêt dont l'[interrupteur d'interrogation](configuration.md#couper-linterrogation-dun-arret)
-est coupé n'est pas relevé.
+est coupé n'est pas relevé ; si aucun arrêt visé ne reste, l'action échoue
+(`stop_polling_off`) au lieu de réussir sans rien faire.
 
 ## `idf_mobilite.watch`
 
 Garde des arrêts **chauds** pendant un moment : avant de partir, pendant un
 trajet, quand un écran mural s'allume. Un arrêt dont le dernier relevé est plus
 ancien que l'intervalle chaud est relevé tout de suite (dans la limite de 20 s
-entre deux relevés d'un quai et du quota).
+entre deux relevés d'un quai, 60 s quand le quota est fortement dégradé, et du
+quota).
 
 | Champ | Requis | Défaut | Rôle |
 | --- | --- | --- | --- |
@@ -111,10 +121,16 @@ entre deux relevés d'un quai et du quota).
 | `minutes` | non | 30 | Durée, de 1 à 240 min ; `0` annule une surveillance en cours. |
 
 Une nouvelle surveillance ne raccourcit pas une surveillance plus longue déjà
-en cours. Un arrêt dont l'interrupteur d'interrogation est coupé n'est pas
-relevé. Si la [synchronisation](configuration.md#synchronisation-situationnelle)
-de la clé est désactivée, surveiller l'arrêt la synchronise pour la durée
-demandée, puis elle se désactive de nouveau. Avec l'interrogation désactivée
+en cours. Un arrêt dont l'interrupteur d'interrogation est coupé est écarté :
+il ne réveille pas la clé, et si tous les arrêts visés sont coupés, l'action
+échoue (`stop_polling_off`) sans rien changer. Si la
+[synchronisation](configuration.md#synchronisation-situationnelle) de la clé
+est désactivée, surveiller l'arrêt la synchronise « Pour une durée » jusqu'à
+la fin de la surveillance, puis elle se désactive de nouveau : pendant ce
+temps, **tous les arrêts de la clé** sont chauds, pas seulement ceux
+surveillés. Une synchronisation pour une durée qui finirait plus tôt est
+prolongée jusqu'à la fin de la surveillance (jamais raccourcie) ; une
+synchronisation permanente le reste. Avec l'interrogation désactivée
 dans les options système, la surveillance se limite à un relevé immédiat. Elle compte aussi pour l'[apprentissage des habitudes](configuration.md#habitudes).
 
 ```yaml
@@ -133,7 +149,7 @@ d'une clé : pour de bon, pour une durée ou jusqu'à une heure.
 | Champ | Requis | Défaut | Rôle |
 | --- | --- | --- | --- |
 | `config_entry_id` | non | toutes les entrées chargées | Entrée (clé API) à synchroniser. |
-| `device_id` | non | | Arrêt(s) (leur clé est synchronisée et ils sont [surveillés](#idf_mobilitewatch) jusqu'à la fin) ou appareil « API PRIM ». Exclusif avec `config_entry_id`. |
+| `device_id` | non | | Arrêt(s) (leur clé est synchronisée et ils sont [surveillés](#idf_mobilitewatch) jusqu'à la fin ; sans `duration` ni `until`, surveillés 30 min) ou appareil « API PRIM ». Exclusif avec `config_entry_id`. |
 | `duration` | non | | Durée en minutes, de 1 à 1 440. Exclusif avec `until`. |
 | `until` | non | | Heure de fin : `09:00` (aujourd'hui, dans le fuseau de Home Assistant) ou date et heure ISO 8601, dans les 24 h. |
 | `extend` | non | `true` | Ne raccourcit pas une synchronisation qui finit plus tard et ne rétrograde pas une synchronisation permanente. `false` : l'heure de fin donnée s'applique telle quelle. |
