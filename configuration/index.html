@@ -1,0 +1,1610 @@
+
+<!doctype html>
+<html lang="fr" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Prochains passages temps réel et messages trafic d'Île-de-France Mobilités dans Home Assistant">
+      
+      
+      
+        <link rel="canonical" href="https://fiveelements.github.io/ha-idf-mobilite/configuration/">
+      
+      
+        <link rel="prev" href="../installation/">
+      
+      
+        <link rel="next" href="../entites/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+    
+    
+      
+        <title>Configuration - Île-de-France Mobilités (PRIM)</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#configuration" class="md-skip">
+          Aller au contenu
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+<header class="md-header" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="En-tête">
+    <a href=".." title="Île-de-France Mobilités (PRIM)" class="md-header__button md-logo" aria-label="Île-de-France Mobilités (PRIM)" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            Île-de-France Mobilités (PRIM)
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Configuration
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme)" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Passer en mode clair"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Passer en mode clair" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m14.3 16-.7-2h-3.2l-.7 2H7.8L11 7h2l3.2 9zM20 8.69V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12zm-9.15 3.96h2.3L12 9z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Passer en mode sombre"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Passer en mode sombre" for="__palette_2" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Suivre le système"  type="radio" name="__palette" id="__palette_2">
+    
+      <label class="md-header__button md-icon" title="Suivre le système" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Rechercher" placeholder="Rechercher" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Recherche">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Effacer" aria-label="Effacer" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+        <div class="md-search__suggest" data-md-component="search-suggest"></div>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initialisation de la recherche
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/FiveElements/ha-idf-mobilite" title="Aller au dépôt" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    FiveElements/ha-idf-mobilite
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+            
+<nav class="md-tabs" aria-label="Onglets" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href=".." class="md-tabs__link">
+        
+  
+  
+    
+  
+  Accueil
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../installation/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Installation
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+    
+  
+  
+    <li class="md-tabs__item md-tabs__item--active">
+      <a href="./" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Configuration
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../entites/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Entités et données
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../actions/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Actions
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../blueprints/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Blueprints
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../exemples/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Exemples
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../depannage/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Dépannage
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../architecture/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Architecture
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../developpement/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Développement
+
+      </a>
+    </li>
+  
+
+      
+    </ul>
+  </div>
+</nav>
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href=".." title="Île-de-France Mobilités (PRIM)" class="md-nav__button md-logo" aria-label="Île-de-France Mobilités (PRIM)" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    Île-de-France Mobilités (PRIM)
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/FiveElements/ha-idf-mobilite" title="Aller au dépôt" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    FiveElements/ha-idf-mobilite
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Accueil
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../installation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Installation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Configuration
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Configuration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table des matières">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table des matières
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#cle-api" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Clé API
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#ajouter-un-arret" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Ajouter un arrêt
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#trajet-a-pied" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Trajet à pied
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#options" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Options
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#synchronisation-situationnelle" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Synchronisation situationnelle
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#collecte-intelligente" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Collecte intelligente
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Collecte intelligente">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#habitudes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Habitudes
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#au-demarrage" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Au démarrage
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#non-propose-signal-des-tableaux-de-bord-affiches" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Non proposé : signal des tableaux de bord affichés
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#couper-linterrogation-dun-arret" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Couper l'interrogation d'un arrêt
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#piloter-les-releves-par-automatisation" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Piloter les relevés par automatisation
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../entites/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Entités et données
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../actions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Actions
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../blueprints/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Blueprints
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../exemples/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Exemples
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../depannage/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Dépannage
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Architecture
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../developpement/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Développement
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table des matières">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table des matières
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#cle-api" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Clé API
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#ajouter-un-arret" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Ajouter un arrêt
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#trajet-a-pied" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Trajet à pied
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#options" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Options
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#synchronisation-situationnelle" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Synchronisation situationnelle
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#collecte-intelligente" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Collecte intelligente
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Collecte intelligente">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#habitudes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Habitudes
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#au-demarrage" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Au démarrage
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#non-propose-signal-des-tableaux-de-bord-affiches" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Non proposé : signal des tableaux de bord affichés
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#couper-linterrogation-dun-arret" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Couper l'interrogation d'un arrêt
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#piloter-les-releves-par-automatisation" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Piloter les relevés par automatisation
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+    <a href="https://github.com/FiveElements/ha-idf-mobilite/edit/main/docs/configuration.md" title="Editer cette page" class="md-content__button md-icon" rel="edit">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M10 20H6V4h7v5h5v3.1l2-2V8l-6-6H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h4zm10.2-7c.1 0 .3.1.4.2l1.3 1.3c.2.2.2.6 0 .8l-1 1-2.1-2.1 1-1c.1-.1.2-.2.4-.2m0 3.9L14.1 23H12v-2.1l6.1-6.1z"/></svg>
+    </a>
+  
+  
+
+
+<h1 id="configuration">Configuration<a class="headerlink" href="#configuration" title="Permanent link">&para;</a></h1>
+<h2 id="cle-api">Clé API<a class="headerlink" href="#cle-api" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Champ</th>
+<th>Rôle</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Clé API</td>
+<td>Jeton PRIM. Envoyé uniquement dans l'en-tête <code>apikey</code>, jamais dans une URL.</td>
+</tr>
+</tbody>
+</table>
+<p>La clé se change sans perdre les arrêts : menu ⋮ de l'entrée → <strong>Reconfigurer</strong>.
+Si PRIM la refuse en cours de route (<code>stop-monitoring</code> en 401/403), Home
+Assistant ouvre une <strong>ré-authentification</strong>. Une clé déjà utilisée par une autre
+entrée est refusée.</p>
+<h2 id="ajouter-un-arret">Ajouter un arrêt<a class="headerlink" href="#ajouter-un-arret" title="Permanent link">&para;</a></h2>
+<p>Bouton <strong>Ajouter un arrêt</strong> sur la page de l'intégration.</p>
+<ol>
+<li><strong>Recherche</strong> : nom d'arrêt ou de gare (« Gare de Lyon »), ou identifiant :</li>
+<li><code>IDFM:12345</code> → quai <code>STIF:StopPoint:Q:12345:</code> ;</li>
+<li><code>IDFM:monomodalStopPlace:45102</code> → zone d'arrêt <code>STIF:StopArea:SP:45102:</code> ;</li>
+<li><code>STIF:StopPoint:Q:12345:</code> ou <code>STIF:StopArea:SP:45102:</code> tels quels (tout
+     autre <code>STIF:…</code> est refusé) ;</li>
+<li>la casse des préfixes est indifférente.</li>
+</ol>
+<p>Pour un identifiant, un premier appel <code>stop-monitoring</code> liste les lignes qui
+   y passent : elles sont proposées dans le filtre et leurs messages suivis.
+   Une zone d'arrêt (<code>SP</code>) qui ne renvoie aucun passage (métro, tram et bus
+   répondent par quai) est remplacée par ses quais qui en ont (8 au plus,
+   d'après le jeu open data <code>arrets</code>) ; la nuit, quand rien ne circule, la
+   zone est gardée telle quelle. Les coordonnées des quais sont lues dans l'open
+   data, sans clé ni quota PRIM. Avec la
+   <a href="#synchronisation-situationnelle">synchronisation</a> désactivée, rien de tout
+   cela n'est envoyé : l'identifiant est gardé tel quel, sans lignes
+   proposées ; seule la recherche par nom interroge l'open data.
+2. <strong>Choix</strong> de l'arrêt parmi les résultats (nom, commune, modes, lignes).
+3. <strong>Réglages</strong> :</p>
+<table>
+<thead>
+<tr>
+<th>Champ</th>
+<th>Rôle</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Nom affiché</td>
+<td>Nom de l'appareil et préfixe des entités.</td>
+</tr>
+<tr>
+<td>Quais (directions)</td>
+<td>Proposé quand l'arrêt a plusieurs quais. Sans sélection, tous sont suivis.</td>
+</tr>
+<tr>
+<td>Lignes à afficher</td>
+<td>Filtre ; sans sélection, toutes les lignes de l'arrêt. Les messages trafic suivent ce filtre.</td>
+</tr>
+<tr>
+<td>Nombre de départs</td>
+<td>Départs conservés dans l'attribut <code>departures</code> (1 à 30).</td>
+</tr>
+<tr>
+<td>Trajet à pied depuis la maison</td>
+<td>Section repliée, voir <a href="#trajet-a-pied">Trajet à pied</a>.</td>
+</tr>
+<tr>
+<td>Collecte intelligente</td>
+<td>Section repliée : entités de demande (« Actualiser souvent quand ») et zone de présence de l'arrêt, voir <a href="#collecte-intelligente">Collecte intelligente</a>.</td>
+</tr>
+</tbody>
+</table>
+<p>Un arrêt dont un quai est déjà suivi par un autre arrêt est refusé : ce quai
+serait interrogé deux fois.</p>
+<p>Un arrêt se modifie (nom, lignes, nombre de départs, trajet à pied, collecte) par
+<strong>Reconfigurer</strong> sur sa sous-entrée, et se supprime de la même façon : son
+appareil part avec lui.</p>
+<h2 id="trajet-a-pied">Trajet à pied<a class="headerlink" href="#trajet-a-pied" title="Permanent link">&para;</a></h2>
+<p>Section repliée des réglages d'un arrêt. Les arrêts ajoutés avant son
+apparition l'ont, activée avec les valeurs par défaut : leurs coordonnées sont
+lues une fois dans l'open data IDFM (réessai 15 min plus tard en cas d'échec,
+le lendemain pour un quai inconnu) et enregistrées à la prochaine
+reconfiguration.</p>
+<table>
+<thead>
+<tr>
+<th>Champ</th>
+<th>Défaut</th>
+<th>Rôle</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Temps de marche et conseil de départ</td>
+<td>activé</td>
+<td>Crée les entités de marche de l'arrêt.</td>
+</tr>
+<tr>
+<td>Point de départ</td>
+<td><code>zone.home</code></td>
+<td>Zone d'où l'on part (Maison, ou toute autre zone).</td>
+</tr>
+<tr>
+<td>Méthode</td>
+<td>Estimation</td>
+<td><strong>Estimation</strong> : distance à vol d'oiseau × facteur de détour, à la vitesse choisie. <strong>Fixe</strong> : le temps de marche saisi.</td>
+</tr>
+<tr>
+<td>Temps de marche</td>
+<td>vide</td>
+<td>Minutes (1–120), requis par la méthode « Fixe ».</td>
+</tr>
+<tr>
+<td>Vitesse de marche</td>
+<td>4,5 km/h</td>
+<td>2 à 8 km/h.</td>
+</tr>
+<tr>
+<td>Facteur de détour</td>
+<td>1,3</td>
+<td>Distance par les rues ÷ distance à vol d'oiseau (1 à 2).</td>
+</tr>
+<tr>
+<td>Marge</td>
+<td>2 min</td>
+<td>Ajoutée à la marche : rejoindre le quai, acheter un titre (0 à 30).</td>
+</tr>
+<tr>
+<td>Avertissement</td>
+<td>5 min</td>
+<td>Avance de « Il est temps de partir » et de l'événement <code>leave_soon</code> (0 à 30 ; 0 : pas de <code>leave_soon</code>).</td>
+</tr>
+<tr>
+<td>Lignes pour les alertes</td>
+<td>toutes</td>
+<td>Lignes prises en compte pour le prochain départ atteignable.</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Confidentialité</strong> : tout est calculé dans Home Assistant. Aucune coordonnée
+(ni celle de la zone, ni celle des quais) n'est envoyée, publiée dans un
+attribut, écrite dans les journaux ou incluse dans les diagnostics ; seules la
+distance arrondie à 10 m et les minutes sont publiées. Les coordonnées des
+quais sont gardées dans la sous-entrée (elles sont publiques) et masquées dans
+les diagnostics. Un itinéraire piéton calculé par IDFM (Navitia <code>journeys</code>)
+n'est pas proposé dans cette version.</p>
+<h2 id="options">Options<a class="headerlink" href="#options" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Option</th>
+<th>Défaut</th>
+<th>Plage</th>
+<th>Effet</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Départs</td>
+<td>60 s</td>
+<td>30–900 s</td>
+<td>Un appel <code>stop-monitoring</code> <strong>par quai</strong> et par relevé, quand le prochain départ est proche.</td>
+</tr>
+<tr>
+<td>Messages trafic</td>
+<td>300 s</td>
+<td>120–3600 s</td>
+<td>Un seul téléchargement de l'info trafic <strong>de tout le réseau</strong>, partagé par tous les arrêts.</td>
+</tr>
+<tr>
+<td>Interrogation adaptative</td>
+<td>activée</td>
+<td></td>
+<td>Relève moins souvent un quai dont le prochain départ est loin (5 min au-delà de 20 min, 15 min au-delà d'une heure ou sans départ).</td>
+</tr>
+<tr>
+<td>Seuil de retard</td>
+<td>5 min</td>
+<td>1–30 min</td>
+<td>Retard à partir duquel l'événement <code>departure_delayed</code> est émis, puis à chaque palier de cette taille.</td>
+</tr>
+<tr>
+<td>Collecte</td>
+<td>équilibré</td>
+<td>économe, équilibré, réactif</td>
+<td>Intervalles par niveau de collecte (voir <a href="#collecte-intelligente">Collecte intelligente</a>).</td>
+</tr>
+<tr>
+<td>Apprendre les habitudes</td>
+<td>activé</td>
+<td></td>
+<td>Retient localement les heures où les arrêts sont demandés, pour les actualiser à l'avance.</td>
+</tr>
+<tr>
+<td>Zone de présence par défaut</td>
+<td>Maison</td>
+<td>une zone ou vide</td>
+<td>Zone pré-remplie dans la section « Collecte intelligente » de chaque <strong>nouvel</strong> arrêt, et zone des arrêts ajoutés avant la collecte intelligente (sans cette section). La changer ne modifie pas un arrêt qui a déjà sa section : reconfigurer l'arrêt. Vide pour une entrée créée avant la collecte intelligente.</td>
+</tr>
+</tbody>
+</table>
+<p>Les quotas PRIM sont lus dans les réponses : les capteurs de l'appareil « API
+PRIM » montrent ce qu'il reste, et une réparation prévient quand le quota ne
+tiendra pas la journée. Sans interrogation adaptative, multipliez le nombre de
+quais par le nombre de relevés quotidiens (1 440 à 60 s) pour vérifier qu'il
+tient.</p>
+<h2 id="synchronisation-situationnelle">Synchronisation situationnelle<a class="headerlink" href="#synchronisation-situationnelle" title="Permanent link">&para;</a></h2>
+<p>L'intégration sert surtout <strong>au moment de partir</strong>. Le reste du temps, elle
+peut ne rien demander du tout à PRIM. Trois entités de l'appareil « API PRIM »
+de la clé règlent cela :</p>
+<table>
+<thead>
+<tr>
+<th>Entité</th>
+<th>Rôle</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Synchronisation</strong> (liste)</td>
+<td><code>Désactivée</code>, <code>Permanente</code> ou <code>Pour une durée</code>.</td>
+</tr>
+<tr>
+<td><strong>Durée de synchronisation</strong> (nombre, configuration)</td>
+<td>Durée appliquée par le bouton et par le choix « Pour une durée » : 90 min par défaut, de 5 à 720 min.</td>
+</tr>
+<tr>
+<td><strong>Activer la synchronisation</strong> (bouton)</td>
+<td>Synchronise pour la durée réglée, à partir de maintenant.</td>
+</tr>
+<tr>
+<td><strong>Fin de synchronisation</strong> (horodatage)</td>
+<td>Heure à laquelle une synchronisation pour une durée se désactive ; vide sinon.</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li><strong>Permanente</strong> : le fonctionnement habituel, réglé par la <a href="#collecte-intelligente">collecte
+  intelligente</a>. C'est le mode d'une entrée existante
+  après la mise à jour.</li>
+<li><strong>Pour une durée</strong> : chaque arrêt est chaud jusqu'à l'heure de fin (sauf un
+  arrêt dont l'interrupteur « Interrogation » est coupé, et sauf si
+  l'interrogation est désactivée dans les options système : les arrêts sont
+  alors « À la demande » et seuls <code>update_entity</code> et <code>refresh</code> relèvent),
+  puis la synchronisation se désactive seule. Appuyer sur le bouton pendant
+  une synchronisation en cours ne la raccourcit jamais et ne rétrograde pas
+  une synchronisation permanente. Choisir « Pour une durée » dans la liste,
+  en revanche, <strong>remplace</strong> l'heure de fin par maintenant + la durée réglée :
+  ce choix peut raccourcir une synchronisation en cours.</li>
+<li><strong>Désactivée</strong> : <strong>aucune requête</strong>, ni PRIM (départs, flux trafic, Navitia),
+  ni open data (référentiel des lignes, coordonnées des quais), y compris au
+  redémarrage de Home Assistant et au rechargement de l'entrée. Les noms et
+  couleurs des lignes et la position des quais viennent alors du dernier
+  référentiel enregistré. Les départs
+  déjà connus restent affichés et recalculés chaque minute jusqu'à ce qu'ils
+  soient passés ; les messages trafic gardent leur dernier état. Les arrêts
+  sont « Suspendus » (raison <code>sync_off</code>), <code>homeassistant.update_entity</code> ne
+  relève rien, <a href="../actions/#idf_mobiliterefresh"><code>idf_mobilite.refresh</code></a> est
+  refusé (<code>sync_disabled</code>) et aucun événement n'est émis, sauf le
+  <code>time_to_leave</code> d'un passage déjà averti par <code>leave_soon</code>, calculé
+  depuis le dernier relevé (voir <a href="../entites/#evenements">Événements</a>).
+  Seule exception aux requêtes : dans l'assistant d'ajout d'un arrêt, la
+  <strong>recherche par nom</strong> interroge l'open data IDFM (action explicite).
+  Un arrêt saisi par identifiant est alors enregistré tel quel, sans appel
+  <code>stop-monitoring</code> (ses lignes viennent ensuite des départs relevés), et
+  la reconfiguration d'un arrêt n'envoie rien.</li>
+</ul>
+<p>Le mode, l'heure de fin et la durée sont enregistrés aussitôt
+(<code>.storage/idf_mobilite.&lt;entrée&gt;.sync</code>) et lus <strong>avant</strong> le premier relevé : une
+entrée désactivée ne coûte aucune requête au démarrage, une synchronisation
+pour une durée reprend jusqu'à son heure de fin, et une heure de fin passée
+pendant l'arrêt de Home Assistant donne une synchronisation désactivée. Sans
+fichier (première installation, mise à jour), la synchronisation est
+permanente. Un fichier présent mais illisible (corrompu, d'une version plus
+récente, mode inconnu, heure de fin sans fuseau ou à plus de 24 h) donne une
+synchronisation <strong>désactivée</strong>, avec un avertissement dans le journal : mieux
+vaut aucune requête qu'une synchronisation permanente imprévue.</p>
+<p>À la reprise, les arrêts actifs sont relevés tout de suite (4 quais à la fois,
+jamais en rafale) et l'info trafic est relue. Les événements reprennent sur ces
+données fraîches : une perturbation commencée pendant la désactivation est
+annoncée (<code>disruption_started</code>), pas un départ manqué pendant ce temps.</p>
+<p>Piloter la synchronisation par automatisation : les actions
+<a href="../actions/#idf_mobiliteactivate"><code>idf_mobilite.activate</code></a> et
+<a href="../actions/#idf_mobilitedeactivate"><code>idf_mobilite.deactivate</code></a>, le blueprint
+<a href="../blueprints/#synchro-trajet-idf">Synchro trajet IDF</a>, ou un choix de la liste
+« Synchronisation » (<code>select.select_option</code>). Voir aussi l'<a href="../exemples/#synchroniser-le-matin-en-semaine">exemple du
+matin</a>.</p>
+<h2 id="collecte-intelligente">Collecte intelligente<a class="headerlink" href="#collecte-intelligente" title="Permanent link">&para;</a></h2>
+<p>Chaque arrêt a un <strong>niveau de collecte</strong>, recalculé à chaque plan à partir de
+signaux de la maison, sans aucune requête :</p>
+<table>
+<thead>
+<tr>
+<th>Niveau</th>
+<th>Quand</th>
+<th>Économe</th>
+<th>Équilibré (défaut)</th>
+<th>Réactif</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Chaud</td>
+<td>trajet en cours ou imminent</td>
+<td>intervalle Départs, 90 s au moins</td>
+<td>intervalle Départs</td>
+<td>moitié de l'intervalle Départs, 30 s au moins</td>
+</tr>
+<tr>
+<td>Tiède</td>
+<td>quelqu'un est dans la zone de présence, habitude moyenne, arrêt lu par une automatisation</td>
+<td>5 min</td>
+<td>2 min</td>
+<td>1 min</td>
+</tr>
+<tr>
+<td>Froid</td>
+<td>aucun signal actif</td>
+<td>15 min</td>
+<td>15 min</td>
+<td>5 min</td>
+</tr>
+<tr>
+<td>Suspendu</td>
+<td>synchronisation désactivée ; interrupteur « Interrogation » coupé ; en mode économe, personne dans la zone de présence et aucune habitude proche</td>
+<td>jamais</td>
+<td>jamais</td>
+<td>jamais</td>
+</tr>
+<tr>
+<td>À la demande</td>
+<td>interrogation désactivée dans les options système</td>
+<td>sur demande</td>
+<td>sur demande</td>
+<td>sur demande</td>
+</tr>
+</tbody>
+</table>
+<p>Un arrêt <strong>sans aucun signal configuré</strong> (ni entité de demande, ni zone de
+présence, avec au moins une personne suivie) est relevé comme avant : chaud en
+mode équilibré et réactif, froid en mode économe. À l'intérieur d'un niveau,
+l'interrogation adaptative allonge encore l'intervalle d'un quai dont le
+prochain départ est loin, et chaque intervalle varie de ±10 % pour ne pas
+synchroniser les quais.</p>
+<p>Les signaux, du plus fort au plus faible (la première règle qui s'applique
+décide) :</p>
+<ol>
+<li><strong>Synchronisation désactivée</strong> : tous les arrêts de la clé sont suspendus
+   (raison <code>sync_off</code>).</li>
+<li><strong>Interrupteur « Interrogation » coupé</strong> : suspendu, rien ne le rallume, pas
+   même une demande explicite ou une surveillance.</li>
+<li><strong>Synchronisation pour une durée</strong> : chaud jusqu'à l'heure de fin (raison
+   <code>sync</code>).</li>
+<li><strong>Demande explicite</strong> (<code>homeassistant.update_entity</code> sur une entité de
+   l'arrêt, <a href="../actions/#idf_mobiliterefresh"><code>idf_mobilite.refresh</code></a> avec
+   <code>device_id</code>) : relevé tout de suite, puis chaud 5 min (10 min en réactif).</li>
+<li><strong>Surveillance</strong> (<a href="../actions/#idf_mobilitewatch"><code>idf_mobilite.watch</code></a>) :
+   chaud pendant la durée demandée.</li>
+<li><strong>Entités de demande</strong> de l'arrêt (section « Collecte intelligente » de
+   l'arrêt) : planning, interrupteur, <code>input_boolean</code>, capteur binaire,
+   calendrier ou minuteur. Tant que l'une est active (<code>on</code>, minuteur
+   <code>active</code>), l'arrêt est chaud. Une entité indisponible compte comme
+   inactive. Contrairement à l'interrupteur « Interrogation », une entité de
+   demande éteinte ne coupe pas l'arrêt : il redevient tiède ou froid.</li>
+<li><strong>Habitude</strong> apprise (voir plus bas) : chaud à l'heure habituelle, et à
+   l'avance (au moins le temps de marche + 5 min).</li>
+<li><strong>Présence</strong> : quelqu'un dans la zone de présence de l'arrêt (pour un
+   arrêt ajouté avant la collecte intelligente, la zone par défaut des
+   options) → tiède. La zone est ignorée tant qu'aucune
+   personne (<code>person.*</code>) n'a d'état connu.</li>
+<li><strong>Automatisation</strong> activée qui lit une entité ou l'appareil de l'arrêt :
+   tiède au moins.</li>
+</ol>
+<p>Le capteur « Niveau de collecte » de l'arrêt (diagnostic) montre le niveau, sa
+raison (<code>reason</code>), l'intervalle, le prochain relevé et la fraîcheur des
+données ; « Intervalle de relevé » (désactivé par défaut) donne l'intervalle
+en secondes. L'appareil « API PRIM » compte les <strong>requêtes du jour</strong> et les
+<strong>requêtes économisées</strong> par rapport à un relevé fixe de tous les quais.</p>
+<p>L'info trafic suit le niveau le plus haut des arrêts de l'entrée : intervalle
+des messages tel quel quand un arrêt est chaud, multiplié ensuite (×2 tiède et
+×6 froid en équilibré), et plus aucun téléchargement quand tous les arrêts sont
+suspendus.</p>
+<p>Garanties inchangées : jamais de rafale (4 relevés au plus par réveil, les
+autres étalés), une réponse 429 ne bloque que son API, un quai en erreur ne
+vide pas le tableau, <code>update_entity</code> relève toujours (sauf moins de 20 s
+après le relevé précédent du même quai, 60 s quand le quota est fortement
+dégradé, un arrêt coupé ou une synchronisation
+désactivée). Quand le quota journalier ne tiendrait
+pas, les niveaux sont dégradés dans l'ordre : froid suspendu, tiède allongé,
+chaud allongé (3 min au plus), tiède suspendu, puis tout est étiré.</p>
+<h3 id="habitudes">Habitudes<a class="headerlink" href="#habitudes" title="Permanent link">&para;</a></h3>
+<p>Avec <strong>Apprendre les habitudes</strong> (activé par défaut), l'intégration retient les
+quarts d'heure de la semaine où un arrêt est demandé : demande explicite,
+surveillance, entité de demande qui s'active, départ de la zone de présence.
+Un quart d'heure compte après 3 jours distincts (le même jour de la semaine,
+ou les jours de semaine / de week-end ensemble) ; le poids d'un jour est divisé
+par deux tous les 28 jours. Il faut donc une à deux semaines avant qu'une
+habitude rende un arrêt chaud.</p>
+<p>Seuls des numéros de quart d'heure, des poids et des dates sont enregistrés,
+dans <code>.storage/idf_mobilite.&lt;entrée&gt;.habits</code>, sur cette instance seulement :
+rien n'est envoyé ni publié, et les diagnostics n'en donnent qu'un résumé.
+<a href="../actions/#idf_mobilitereset_learning"><code>idf_mobilite.reset_learning</code></a> efface
+les habitudes d'un arrêt ou de tous ; désactiver l'option efface le fichier.</p>
+<h3 id="au-demarrage">Au démarrage<a class="headerlink" href="#au-demarrage" title="Permanent link">&para;</a></h3>
+<p>Les tableaux sont enregistrés (<code>.storage/idf_mobilite.&lt;entrée&gt;.collector</code>,
+toutes les 2 min au plus et à l'arrêt) et réaffichés au redémarrage s'ils ont
+moins de 30 min (fraîcheur <code>restored</code>) : pas de rafale de requêtes au
+démarrage, chaque quai reprend son propre calendrier, étalé sur 30 s. Avec
+l'interrogation désactivée dans les options système, un tableau réaffiché n'est
+pas relevé au démarrage : il attend la première demande. Avec la
+synchronisation désactivée, rien n'est relevé.</p>
+<h3 id="non-propose-signal-des-tableaux-de-bord-affiches">Non proposé : signal des tableaux de bord affichés<a class="headerlink" href="#non-propose-signal-des-tableaux-de-bord-affiches" title="Permanent link">&para;</a></h3>
+<p>Rendre un arrêt chaud quand une carte est à l'écran demanderait aux cartes
+d'appeler Home Assistant (abonnement websocket). Les cartes ne font aucun appel
+et ne lisent que les attributs : ce signal n'est pas proposé. Pour un écran
+mural, une entité de demande (planning, présence d'un écran allumé) fait le
+même effet.</p>
+<h2 id="couper-linterrogation-dun-arret">Couper l'interrogation d'un arrêt<a class="headerlink" href="#couper-linterrogation-dun-arret" title="Permanent link">&para;</a></h2>
+<p>L'interrupteur <strong>Interrogation</strong> de chaque arrêt (catégorie configuration)
+arrête ses relevés sans toucher aux autres arrêts : ses départs restent
+affichés jusqu'à ce qu'ils soient passés, ses entités restent disponibles,
+l'attribut <code>polling</code> passe à <code>false</code> et l'arrêt n'émet plus d'événement.
+L'état est conservé au redémarrage et lu <strong>avant</strong> le premier relevé : un arrêt
+coupé ne coûte aucune requête au démarrage. Rallumé, cet arrêt seul est relevé
+aussitôt (rien si la synchronisation est désactivée). Ni une demande explicite
+(<code>update_entity</code>, <code>refresh</code>) ni une surveillance ne relèvent un arrêt coupé. Usage : couper les arrêts la nuit ou le week-end par automatisation
+(voir les <a href="../exemples/#couper-un-arret-la-nuit">exemples</a>).</p>
+<h2 id="piloter-les-releves-par-automatisation">Piloter les relevés par automatisation<a class="headerlink" href="#piloter-les-releves-par-automatisation" title="Permanent link">&para;</a></h2>
+<p>Menu ⋮ de l'entrée → <em>Options système</em> → décocher <strong>Activer l'interrogation</strong>
+arrête tous les relevés automatiques (l'attribut <code>polling</code> passe à <code>false</code>).
+Une automatisation décide alors quand relever, par exemple seulement le matin
+en semaine. La <a href="#synchronisation-situationnelle">synchronisation situationnelle</a>
+fait le plus souvent mieux : elle coupe aussi l'info trafic et l'open data, et
+garde la collecte intelligente pendant le trajet. En interrogation désactivée :</p>
+<ul>
+<li><code>homeassistant.update_entity</code> sur une entité d'arrêt relève tous les quais de
+  l'entrée (en mode actif, seulement ceux de l'arrêt) ;</li>
+<li>sur « Messages trafic » ou « Perturbation », il relève l'info trafic ;</li>
+<li>l'action <a href="../actions/#idf_mobiliterefresh"><code>idf_mobilite.refresh</code></a> relève
+  tout, avec un délai minimal de 20 s entre deux relevés ;</li>
+<li>une demande sur les départs relit aussi l'info trafic quand elle est due.</li>
+</ul>
+<p>Le prochain départ et les minutes restantes continuent d'être recalculés chaque
+minute à partir du dernier relevé. Le niveau de collecte de chaque arrêt est
+alors « À la demande ».</p>
+<p>La collecte intelligente fait souvent le même travail sans automatisation : une
+entité de demande (planning des trajets) ou une zone de présence par arrêt.
+Quand une entrée en interrogation désactivée reçoit au moins 30 demandes sur
+3 jours différents en une semaine (seuls les relevés effectivement envoyés
+comptent), une <strong>réparation</strong> le propose. La corriger offre deux choix :
+désactiver la synchronisation (puis l'activer par automatisation au moment des
+trajets), ou choisir un mode de collecte et une zone de présence ; les deux
+réactivent l'interrogation. L'ignorer ne change rien.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Retour en haut de la page
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.instant", "navigation.tracking", "navigation.tabs", "navigation.sections", "navigation.top", "search.suggest", "search.highlight", "content.action.edit", "content.code.copy", "toc.follow"], "search": "../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copi\u00e9 dans le presse-papier", "clipboard.copy": "Copier dans le presse-papier", "search.result.more.one": "1 de plus sur cette page", "search.result.more.other": "# de plus sur cette page", "search.result.none": "Aucun document trouv\u00e9", "search.result.one": "1 document trouv\u00e9", "search.result.other": "# documents trouv\u00e9s", "search.result.placeholder": "Taper pour d\u00e9marrer la recherche", "search.result.term.missing": "Non trouv\u00e9", "select.version": "S\u00e9lectionner la version"}, "version": null}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+    
+  </body>
+</html>

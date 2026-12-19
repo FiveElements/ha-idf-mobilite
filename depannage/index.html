@@ -1,0 +1,1296 @@
+
+<!doctype html>
+<html lang="fr" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Prochains passages temps réel et messages trafic d'Île-de-France Mobilités dans Home Assistant">
+      
+      
+      
+        <link rel="canonical" href="https://fiveelements.github.io/ha-idf-mobilite/depannage/">
+      
+      
+        <link rel="prev" href="../exemples/">
+      
+      
+        <link rel="next" href="../architecture/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+    
+    
+      
+        <title>Dépannage - Île-de-France Mobilités (PRIM)</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#depannage" class="md-skip">
+          Aller au contenu
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+<header class="md-header" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="En-tête">
+    <a href=".." title="Île-de-France Mobilités (PRIM)" class="md-header__button md-logo" aria-label="Île-de-France Mobilités (PRIM)" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            Île-de-France Mobilités (PRIM)
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Dépannage
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme)" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Passer en mode clair"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Passer en mode clair" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m14.3 16-.7-2h-3.2l-.7 2H7.8L11 7h2l3.2 9zM20 8.69V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12zm-9.15 3.96h2.3L12 9z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Passer en mode sombre"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Passer en mode sombre" for="__palette_2" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Suivre le système"  type="radio" name="__palette" id="__palette_2">
+    
+      <label class="md-header__button md-icon" title="Suivre le système" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Rechercher" placeholder="Rechercher" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Recherche">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Effacer" aria-label="Effacer" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+        <div class="md-search__suggest" data-md-component="search-suggest"></div>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initialisation de la recherche
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/FiveElements/ha-idf-mobilite" title="Aller au dépôt" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    FiveElements/ha-idf-mobilite
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+            
+<nav class="md-tabs" aria-label="Onglets" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href=".." class="md-tabs__link">
+        
+  
+  
+    
+  
+  Accueil
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../installation/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Installation
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../configuration/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Configuration
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../entites/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Entités et données
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../actions/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Actions
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../blueprints/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Blueprints
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../exemples/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Exemples
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+    
+  
+  
+    <li class="md-tabs__item md-tabs__item--active">
+      <a href="./" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Dépannage
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../architecture/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Architecture
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../developpement/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Développement
+
+      </a>
+    </li>
+  
+
+      
+    </ul>
+  </div>
+</nav>
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href=".." title="Île-de-France Mobilités (PRIM)" class="md-nav__button md-logo" aria-label="Île-de-France Mobilités (PRIM)" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    Île-de-France Mobilités (PRIM)
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/FiveElements/ha-idf-mobilite" title="Aller au dépôt" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    FiveElements/ha-idf-mobilite
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Accueil
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../installation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Installation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../configuration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Configuration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../entites/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Entités et données
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../actions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Actions
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../blueprints/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Blueprints
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../exemples/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Exemples
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Dépannage
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Dépannage
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table des matières">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table des matières
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#les-entites-sont-indisponibles" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Les entités sont indisponibles
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#rien-nest-actualise" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Rien n'est actualisé
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#cle-revoquee-pendant-que-la-synchronisation-est-desactivee" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Clé révoquée pendant que la synchronisation est désactivée
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#aucun-depart" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Aucun départ
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#pas-dheure-de-depart-a-pied" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Pas d'heure de départ à pied
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#lignes-affichees-par-leur-identifiant-en-gris" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Lignes affichées par leur identifiant, en gris
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#quotas" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Quotas
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#un-arret-est-peu-actualise" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Un arrêt est peu actualisé
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#pas-de-messages-trafic" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Pas de messages trafic
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#journaux-detailles" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Journaux détaillés
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#limites-connues" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Limites connues
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Architecture
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../developpement/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Développement
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table des matières">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table des matières
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#les-entites-sont-indisponibles" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Les entités sont indisponibles
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#rien-nest-actualise" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Rien n'est actualisé
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#cle-revoquee-pendant-que-la-synchronisation-est-desactivee" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Clé révoquée pendant que la synchronisation est désactivée
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#aucun-depart" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Aucun départ
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#pas-dheure-de-depart-a-pied" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Pas d'heure de départ à pied
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#lignes-affichees-par-leur-identifiant-en-gris" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Lignes affichées par leur identifiant, en gris
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#quotas" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Quotas
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#un-arret-est-peu-actualise" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Un arrêt est peu actualisé
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#pas-de-messages-trafic" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Pas de messages trafic
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#journaux-detailles" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Journaux détaillés
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#limites-connues" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Limites connues
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+    <a href="https://github.com/FiveElements/ha-idf-mobilite/edit/main/docs/depannage.md" title="Editer cette page" class="md-content__button md-icon" rel="edit">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M10 20H6V4h7v5h5v3.1l2-2V8l-6-6H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h4zm10.2-7c.1 0 .3.1.4.2l1.3 1.3c.2.2.2.6 0 .8l-1 1-2.1-2.1 1-1c.1-.1.2-.2.4-.2m0 3.9L14.1 23H12v-2.1l6.1-6.1z"/></svg>
+    </a>
+  
+  
+
+
+<h1 id="depannage">Dépannage<a class="headerlink" href="#depannage" title="Permanent link">&para;</a></h1>
+<h2 id="les-entites-sont-indisponibles">Les entités sont indisponibles<a class="headerlink" href="#les-entites-sont-indisponibles" title="Permanent link">&para;</a></h2>
+<ul>
+<li><strong>Clé refusée</strong> : une notification de ré-authentification apparaît ; générer un
+  nouveau jeton sur PRIM.</li>
+<li><strong>PRIM injoignable</strong> : les départs du dernier relevé réussi restent affichés
+  (ceux qui ne sont pas encore passés) pendant 30 min ; au-delà, ou s'il n'y a
+  jamais eu de relevé réussi, les entités deviennent indisponibles et l'entrée
+  réessaie d'elle-même. La raison est dans <em>Paramètres → Système → Journaux</em>.</li>
+<li><strong>Un quai en erreur</strong> : ses derniers départs à venir restent affichés, les
+  autres quais sont à jour, et l'attribut <code>errors</code> de l'entité « Prochain
+  départ » nomme le quai (<code>STIF:StopPoint:Q:…: stop-monitoring: HTTP 500</code>).
+  <code>last_update</code> est alors l'heure du plus ancien relevé affiché.</li>
+<li><strong>Quota épuisé (HTTP 429)</strong> : seule l'API concernée est suspendue (le délai
+  <code>Retry-After</code> de PRIM est respecté), le tableau reste affiché. Voir
+  <a href="#quotas">Quotas</a>.</li>
+</ul>
+<h2 id="rien-nest-actualise">Rien n'est actualisé<a class="headerlink" href="#rien-nest-actualise" title="Permanent link">&para;</a></h2>
+<p>La <a href="../configuration/#synchronisation-situationnelle">synchronisation</a> de la clé
+est peut-être désactivée : liste « Synchronisation » de l'appareil « API PRIM »
+sur « Désactivée », attribut <code>sync_mode</code> à <code>off</code>, niveau de collecte
+« Suspendu » avec la raison <code>sync_off</code>. C'est voulu : aucune requête n'est
+envoyée, <code>idf_mobilite.refresh</code> est refusé (<code>sync_disabled</code>) et aucun
+événement n'est émis. Choisir « Permanente », appuyer sur « Activer la
+synchronisation » ou appeler <code>idf_mobilite.activate</code>. Une synchronisation
+« Pour une durée » se désactive seule à l'heure donnée par « Fin de
+synchronisation ». Si le journal contient « Sync state unreadable: the sync
+starts off », le fichier d'état de la synchronisation était illisible : elle
+démarre désactivée par prudence ; la réactiver suffit à le réécrire.</p>
+<h2 id="cle-revoquee-pendant-que-la-synchronisation-est-desactivee">Clé révoquée pendant que la synchronisation est désactivée<a class="headerlink" href="#cle-revoquee-pendant-que-la-synchronisation-est-desactivee" title="Permanent link">&para;</a></h2>
+<p>Synchronisation désactivée, rien n'est envoyé à PRIM, pas même au démarrage :
+une clé révoquée ou expirée entre-temps n'est donc vue qu'au premier relevé
+après la réactivation. Ce relevé reçoit un refus (401/403) de
+<code>stop-monitoring</code> et la notification de ré-authentification apparaît
+aussitôt ; saisir le nouveau jeton.</p>
+<h2 id="aucun-depart">Aucun départ<a class="headerlink" href="#aucun-depart" title="Permanent link">&para;</a></h2>
+<p>Certains arrêts ne publient pas de temps réel à toute heure (nuit, ligne non
+équipée). L'état est alors <code>unknown</code> et <code>departures</code> est vide. Vérifier
+l'identifiant du quai dans les diagnostics (<code>monitoring_refs</code>).</p>
+<h2 id="pas-dheure-de-depart-a-pied">Pas d'heure de départ à pied<a class="headerlink" href="#pas-dheure-de-depart-a-pied" title="Permanent link">&para;</a></h2>
+<p>Les entités de marche sont <code>unknown</code> et <code>errors</code> de « Prochain départ »
+l'explique :</p>
+<ul>
+<li><code>walk: origin unavailable</code> : la zone de départ n'existe pas ou n'a pas de
+  coordonnées (zone supprimée, renommée). Choisir une autre zone dans la
+  reconfiguration de l'arrêt.</li>
+<li><code>walk: stop coordinates unknown</code> : l'open data IDFM ne donne pas la position
+  des quais (arrêt saisi par un identifiant inconnu du jeu <code>arrets-lignes</code>),
+  ou n'a pas répondu (réessai 15 min plus tard). La méthode « Fixe » ne demande
+  aucune coordonnée. Une position trouvée est enregistrée : avec la
+  synchronisation désactivée, seul un arrêt dont aucune position n'a encore
+  été trouvée reste dans ce cas, jusqu'à la réactivation.</li>
+</ul>
+<h2 id="lignes-affichees-par-leur-identifiant-en-gris">Lignes affichées par leur identifiant, en gris<a class="headerlink" href="#lignes-affichees-par-leur-identifiant-en-gris" title="Permanent link">&para;</a></h2>
+<p><code>line_label</code> vaut l'identifiant de la ligne (<code>C01742</code>), <code>color</code> vaut
+<code>#6E6E6E</code> et <code>network</code> est vide : le référentiel des lignes de l'open data
+n'est pas encore connu pour cette ligne. Il est enregistré à chaque
+téléchargement et relu au démarrage ; avec la synchronisation désactivée, une
+ligne jamais vue auparavant attend sa réactivation. Les diagnostics
+(<code>reference</code>) donnent la date du dernier enregistrement, le nombre de lignes
+connues et les lignes absentes du référentiel.</p>
+<p>« Prochain départ atteignable » est aussi <code>unknown</code> quand aucun passage n'est
+encore attrapable à pied (tous trop proches, ou hors des « Lignes pour les
+alertes »).</p>
+<h2 id="quotas">Quotas<a class="headerlink" href="#quotas" title="Permanent link">&para;</a></h2>
+<p>Les capteurs de l'appareil « API PRIM » donnent le quota restant du jour par
+API (ceux de Navitia et de l'info trafic réseau sont désactivés par défaut).</p>
+<ul>
+<li><strong>Réparation « Quota PRIM bientôt épuisé »</strong> : moins de 10 % du quota restant,
+  un rythme qui ne tiendrait pas jusqu'au renouvellement, ou un quota du jour
+  déjà épuisé (PRIM refuse alors l'API jusqu'au renouvellement ; l'intégration
+  réessaie seule après 15 min, 30 min, 1 h puis 2 h, les autres API
+  continuent, et l'attribut <code>exhausted</code> du capteur de quota passe à <code>true</code>).
+  Les intervalles sont déjà allongés d'eux-mêmes ; passer en collecte économe,
+  réduire le nombre de quais ou allonger les intervalles dans les options.
+  Elle disparaît au-delà de 20 %. L'ancienne réparation « Quota PRIM épuisé »,
+  qui ne proposait rien de plus, n'existe plus : un avertissement est écrit
+  une fois dans le journal.</li>
+<li><strong>Réparation « Laisser l'intégration choisir quand interroger PRIM »</strong> : proposée à une entrée
+  dont l'interrogation est désactivée et pilotée par automatisation (au moins
+  30 relevés effectivement envoyés sur 3 jours en une semaine). La corriger
+  propose soit de désactiver la synchronisation (à activer ensuite au moment
+  des trajets), soit de choisir un mode et une zone de présence ; les deux
+  réactivent l'interrogation.</li>
+<li>Les quotas s'appliquent par clé, toutes entrées confondues. Les diagnostics
+  (<code>quota</code>) montrent l'état de chaque API.</li>
+</ul>
+<h2 id="un-arret-est-peu-actualise">Un arrêt est peu actualisé<a class="headerlink" href="#un-arret-est-peu-actualise" title="Permanent link">&para;</a></h2>
+<p>Le capteur « Niveau de collecte » de l'arrêt (diagnostic) dit pourquoi
+(attribut <code>reason</code>) :</p>
+<ul>
+<li><code>none</code> : des signaux sont configurés mais aucun n'est actif, l'arrêt est
+  froid (15 min). Ajouter une entité de demande, ou appeler
+  <a href="../actions/#idf_mobilitewatch"><code>idf_mobilite.watch</code></a> avant de partir.</li>
+<li><code>idle</code> (mode économe) : personne dans la zone de présence et aucune habitude
+  proche ; l'arrêt dort jusqu'au retour de quelqu'un ou à une demande.</li>
+<li><code>quota</code> : le quota du jour ne tiendrait pas, les niveaux bas sont suspendus
+  ou allongés (voir <a href="#quotas">Quotas</a>).</li>
+<li><code>switch</code> : l'interrupteur « Interrogation » de l'arrêt est coupé.</li>
+<li><code>sync_off</code> : la synchronisation de la clé est désactivée (voir
+  <a href="#rien-nest-actualise">Rien n'est actualisé</a>).</li>
+<li><code>manual</code> : l'interrogation est désactivée dans les options système ; seuls
+  <code>update_entity</code> et <code>refresh</code> relèvent.</li>
+</ul>
+<p>Une zone de présence n'a d'effet que si au moins une personne (<code>person.*</code>) a
+un état connu. Les habitudes demandent une à deux semaines avant de rendre un
+arrêt chaud. Les diagnostics (<code>collector</code>) donnent le niveau de chaque arrêt,
+le plan de chaque quai et un résumé des signaux (jamais qui est où).</p>
+<h2 id="pas-de-messages-trafic">Pas de messages trafic<a class="headerlink" href="#pas-de-messages-trafic" title="Permanent link">&para;</a></h2>
+<p>L'info trafic vient d'un flux réseau unique (<code>disruptions_bulk</code>). S'il échoue,
+l'erreur figure dans <code>errors</code> de « Prochain départ » (<code>disruptions_bulk: …</code>) et
+les derniers messages restent affichés ; un flux qui n'a pas été relu depuis
+plus de 30 min alors que la synchronisation est active ajoute
+<code>disruptions_bulk: stale</code> ; au-delà de 30 min sans flux,
+l'intégration interroge Navitia <code>line_reports</code> ligne par ligne, à débit limité.
+Une clé refusée par ce flux ou par Navitia (401/403) ne déclenche pas de
+ré-authentification : seul <code>stop-monitoring</code> en décide. Les diagnostics
+(<code>traffic_feed</code>, <code>messages</code>) indiquent la source utilisée.</p>
+<p>Les messages qui ne concernent qu'un arrêt (sortie fermée, ascenseur en panne
+dans une gare desservie par la ligne) ne sont pas affichés comme messages de la
+ligne : ils ne disent rien du trafic.</p>
+<h2 id="journaux-detailles">Journaux détaillés<a class="headerlink" href="#journaux-detailles" title="Permanent link">&para;</a></h2>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nt">logger</span><span class="p">:</span>
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="w">  </span><span class="nt">logs</span><span class="p">:</span>
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="w">    </span><span class="nt">custom_components.idf_mobilite</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">debug</span>
+</code></pre></div>
+<p>Les journaux ne contiennent jamais la clé. Pour un rapport de bug, joindre les
+<strong>diagnostics</strong> (menu ⋮ de l'entrée → <em>Télécharger les diagnostics</em>) : la clé y
+est masquée, mais les noms d'arrêts y figurent.</p>
+<h2 id="limites-connues">Limites connues<a class="headerlink" href="#limites-connues" title="Permanent link">&para;</a></h2>
+<ul>
+<li>Pas de calcul d'itinéraire : l'intégration affiche les passages à un arrêt,
+  et le temps de marche est une estimation à vol d'oiseau corrigée d'un
+  facteur de détour (ou un temps fixe saisi).</li>
+<li>Origine du trajet à pied : une zone, pas une personne qui se déplace.</li>
+<li>Après un redémarrage, un événement déjà émis n'est pas réémis : les annonces
+  sont enregistrées (7 jours au plus). Une surveillance en cours, elle, est
+  perdue (voir plus bas).</li>
+<li>Une surveillance (<code>watch</code>) en cours ne survit pas à un redémarrage ; une
+  synchronisation pour une durée, si.</li>
+<li>Synchronisation désactivée, l'assistant d'ajout d'un arrêt n'envoie que la
+  recherche par nom à l'open data (action explicite) : un arrêt saisi par
+  identifiant est enregistré sans ses lignes, et la reconfiguration n'envoie
+  rien. Si l'entrée n'est pas chargée (en erreur), l'assistant interroge
+  PRIM et l'open data comme avant.</li>
+<li>Les messages trafic concernent une ligne ou un arrêt suivi, pas un quai précis.</li>
+<li>Le compte à rebours des entités est recalculé chaque minute ; les cartes le
+  recalculent côté navigateur à la seconde.</li>
+<li>Les quotas PRIM s'appliquent par clé, toutes entrées confondues.</li>
+<li>La collecte intelligente ne voit pas les tableaux de bord ouverts : les
+  cartes ne font aucun appel. Un écran mural se signale par une entité de
+  demande ou l'action <code>watch</code>.</li>
+<li>Les habitudes sont apprises par quart d'heure de la semaine ; un horaire qui
+  change chaque semaine n'en devient pas une.</li>
+</ul>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Retour en haut de la page
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.instant", "navigation.tracking", "navigation.tabs", "navigation.sections", "navigation.top", "search.suggest", "search.highlight", "content.action.edit", "content.code.copy", "toc.follow"], "search": "../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copi\u00e9 dans le presse-papier", "clipboard.copy": "Copier dans le presse-papier", "search.result.more.one": "1 de plus sur cette page", "search.result.more.other": "# de plus sur cette page", "search.result.none": "Aucun document trouv\u00e9", "search.result.one": "1 document trouv\u00e9", "search.result.other": "# documents trouv\u00e9s", "search.result.placeholder": "Taper pour d\u00e9marrer la recherche", "search.result.term.missing": "Non trouv\u00e9", "select.version": "S\u00e9lectionner la version"}, "version": null}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+    
+  </body>
+</html>

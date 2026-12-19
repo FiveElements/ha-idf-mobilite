@@ -1,0 +1,806 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://fiveelements.github.io/ha-idf-mobilite/contract/next_departure.v1.json",
+  "title": "Attributes of the next_departure sensor (contract version 1)",
+  "description": "What the Lovelace cards read. Keys are only ever added: additionalProperties stays true everywhere, and contract_version is raised only if a key had to go or change type. Keys added from v0.2.0 on are described but not required, so a card still reads an older integration.",
+  "type": "object",
+  "additionalProperties": true,
+  "required": [
+    "idf_mobilite",
+    "contract_version",
+    "stop_name",
+    "commune",
+    "monitoring_refs",
+    "departures",
+    "messages",
+    "lines",
+    "last_update",
+    "errors"
+  ],
+  "properties": {
+    "idf_mobilite": {
+      "const": true
+    },
+    "contract_version": {
+      "const": 1
+    },
+    "stop_name": {
+      "type": "string"
+    },
+    "commune": {
+      "type": "string"
+    },
+    "monitoring_refs": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "departures": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/departure"
+      }
+    },
+    "messages": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/message"
+      }
+    },
+    "lines": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/line"
+      }
+    },
+    "last_update": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "date-time",
+      "description": "Oldest answer shown on the board."
+    },
+    "errors": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "traffic_status": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "enum": [
+        "ok",
+        "info",
+        "warn",
+        "stop",
+        null
+      ],
+      "description": "v0.2.0. Worst status of the stop's lines. Null (v0.6.0) while the stop has no board: never polled, or every answer too old (last_update null)."
+    },
+    "polling": {
+      "type": "boolean",
+      "description": "v0.2.0. False when the stop is not polled: automatic polling disabled in the entry's system options, the stop's polling switch off, or the stop suspended (sync off, nobody around, quota). See system_polling for the system options alone."
+    },
+    "system_polling": {
+      "type": "boolean",
+      "description": "v0.6.0. True unless polling is disabled in the entry's system options (pref_disable_polling). Always published by v0.6.0 and later; absent before."
+    },
+    "next_poll": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "date-time",
+      "description": "v0.2.0. Next scheduled poll of the stop, null when polling is off."
+    },
+    "walk": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": true,
+      "description": "v0.2.0. Walk from the stop's origin zone to its nearest quay; null when walking is off. Never a coordinate.",
+      "properties": {
+        "minutes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Walking time in minutes, rounded up."
+        },
+        "distance_m": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Walking distance in metres, rounded to 10 m."
+        },
+        "margin": {
+          "type": "integer",
+          "description": "Minutes added to the walk."
+        },
+        "warn_before": {
+          "type": "integer",
+          "description": "Minutes of warning before the leaving time."
+        },
+        "source": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "estimate",
+            "manual",
+            null
+          ]
+        }
+      }
+    },
+    "interest": {
+      "description": "Smart collection level of the stop (added in v0.4.0).",
+      "enum": [
+        "hot",
+        "warm",
+        "cold",
+        "suspended",
+        "manual",
+        null
+      ]
+    },
+    "interest_reason": {
+      "description": "Why the stop has its level: explicit, watch, window, habit, presence, automation, default, none, switch, idle, quota, manual, sync (timed sync), sync_off (sync off). An open list: a card must accept an unknown value.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "poll_interval": {
+      "description": "Current poll interval of the stop in seconds; null while suspended or polled on request only.",
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 0
+    },
+    "freshness": {
+      "description": "How fresh the board is: fresh (polled within 2 min), recent (spaced out as planned), stale (a quay failing or a poll overdue), restored (from before a restart), none (no board).",
+      "enum": [
+        "fresh",
+        "recent",
+        "stale",
+        "restored",
+        "none"
+      ]
+    },
+    "data_age": {
+      "description": "Seconds since the oldest poll shown (last_update); null without a board.",
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 0
+    },
+    "sync_mode": {
+      "description": "v0.5.0. Situational sync of the stop's API key: off (no request at all, the board drains from the cache), on (smart collection), timed (on until sync_until, then off). A closed list. Always published by v0.5.0 and later; absent before.",
+      "type": "string",
+      "enum": [
+        "off",
+        "on",
+        "timed"
+      ]
+    },
+    "sync_until": {
+      "description": "v0.5.0. End of a timed sync (ISO 8601 with its offset, UTC); null unless sync_mode is timed.",
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "date-time"
+    }
+  },
+  "$defs": {
+    "departure": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": [
+        "line_id",
+        "line_ref",
+        "destination",
+        "direction",
+        "expected",
+        "aimed",
+        "delay",
+        "status",
+        "realtime",
+        "platform",
+        "at_stop",
+        "mission",
+        "train_number",
+        "stop_ref",
+        "line_name",
+        "line_label",
+        "mode",
+        "network",
+        "operator",
+        "color",
+        "text_color"
+      ],
+      "properties": {
+        "line_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "IDFM line id (C01742), null when the reference names no line."
+        },
+        "line_ref": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Raw SIRI LineRef."
+        },
+        "destination": {
+          "type": "string",
+          "description": "Short destination shown on the platform display."
+        },
+        "direction": {
+          "type": "string",
+          "description": "SIRI DirectionName, often empty for trains."
+        },
+        "expected": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time",
+          "description": "Expected time, else aimed time (UTC)."
+        },
+        "aimed": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time",
+          "description": "Timetable time, null when the operator gives none."
+        },
+        "delay": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Minutes late (negative: early), null without timetable time."
+        },
+        "status": {
+          "type": "string",
+          "description": "SIRI status (onTime, delayed, early, cancelled, arrived, departed, missed, noReport, notExpected…). delayed from 2 min late even when the operator says onTime."
+        },
+        "realtime": {
+          "type": "boolean"
+        },
+        "platform": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "at_stop": {
+          "type": "boolean"
+        },
+        "mission": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "train_number": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "stop_ref": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "line_name": {
+          "type": "string"
+        },
+        "line_label": {
+          "type": "string",
+          "description": "Signage label (T9, RER Z)."
+        },
+        "mode": {
+          "type": "string",
+          "description": "rail, metro, tram, bus, funicular or cableway; unknown modes read as bus."
+        },
+        "network": {
+          "type": "string"
+        },
+        "operator": {
+          "type": "string"
+        },
+        "color": {
+          "type": "string",
+          "pattern": "^#[0-9A-Fa-f]{6}$"
+        },
+        "text_color": {
+          "type": "string",
+          "pattern": "^#[0-9A-Fa-f]{6}$"
+        },
+        "running": {
+          "type": "boolean",
+          "description": "v0.2.0. Can still be caught: not cancelled, departed, missed or skipped, and taking passengers."
+        },
+        "journey_ref": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "v0.2.0. SIRI DatedVehicleJourneyRef: the journey, stable from one poll to the next."
+        },
+        "direction_ref": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "v0.2.0. SIRI DirectionRef (Aller / Retour)."
+        },
+        "destination_name": {
+          "type": "string",
+          "description": "v0.2.0. Long destination name."
+        },
+        "quay_ref": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "v0.2.0. Quay actually assigned (ExpectedQuayRef)."
+        },
+        "boarding": {
+          "type": "boolean",
+          "description": "v0.2.0. False for a passage without boarding (noBoarding, passthru)."
+        },
+        "vehicle_features": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "v0.2.0. SIRI VehicleFeatureRef (shortTrain, longTrain…)."
+        },
+        "train_length": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "short",
+            "long",
+            null
+          ],
+          "description": "v0.2.0."
+        },
+        "siri_status": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "v0.2.0. Status as the operator sent it."
+        },
+        "leave_at": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time",
+          "description": "v0.2.0. When to leave the origin zone to catch this departure (UTC, whole minute); null when walking is off or unknown."
+        },
+        "observed_at": {
+          "description": "When the quay of this departure was polled (added in v0.4.0).",
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        }
+      }
+    },
+    "message": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": [
+        "id",
+        "channel",
+        "severity",
+        "title",
+        "text",
+        "lines",
+        "line_names",
+        "valid_until",
+        "effect",
+        "source"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "channel": {
+          "type": "string"
+        },
+        "severity": {
+          "type": "string",
+          "description": "perturbation, information or commercial; anything else reads as information."
+        },
+        "title": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "lines": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "line_names": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "valid_until": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        },
+        "effect": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Navitia effect; NO_SERVICE means the line is interrupted."
+        },
+        "source": {
+          "type": "string",
+          "description": "bulk (v0.2.0), navitia or siri."
+        },
+        "category": {
+          "type": "string",
+          "enum": [
+            "interrupted",
+            "partially_interrupted",
+            "stop_closed",
+            "disrupted",
+            "information",
+            "equipment"
+          ],
+          "description": "v0.2.0."
+        },
+        "cause": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "travaux",
+            "perturbation",
+            "information",
+            null
+          ],
+          "description": "v0.2.0."
+        },
+        "scope": {
+          "type": "string",
+          "enum": [
+            "line",
+            "network",
+            "stop"
+          ],
+          "description": "v0.2.0."
+        },
+        "active_from": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time",
+          "description": "v0.2.0. Start of the current period."
+        },
+        "updated_at": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time",
+          "description": "v0.2.0."
+        },
+        "sections": {
+          "type": "array",
+          "description": "v0.2.0. Sections of the line cut.",
+          "items": {
+            "type": "object",
+            "additionalProperties": true,
+            "required": [
+              "line_id",
+              "from",
+              "to"
+            ],
+            "properties": {
+              "line_id": {
+                "type": "string"
+              },
+              "from": {
+                "type": "string"
+              },
+              "to": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    },
+    "line": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": [
+        "line_id",
+        "line_name",
+        "line_label",
+        "mode",
+        "network",
+        "operator",
+        "color",
+        "text_color"
+      ],
+      "properties": {
+        "line_id": {
+          "type": "string"
+        },
+        "line_name": {
+          "type": "string"
+        },
+        "line_label": {
+          "type": "string"
+        },
+        "mode": {
+          "type": "string"
+        },
+        "network": {
+          "type": "string"
+        },
+        "operator": {
+          "type": "string"
+        },
+        "color": {
+          "type": "string",
+          "pattern": "^#[0-9A-Fa-f]{6}$"
+        },
+        "text_color": {
+          "type": "string",
+          "pattern": "^#[0-9A-Fa-f]{6}$"
+        },
+        "traffic_status": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "ok",
+            "info",
+            "warn",
+            "stop",
+            null
+          ],
+          "description": "v0.2.0. Status of the line from its messages. Null (v0.6.0) while the stop has no board (last_update null)."
+        }
+      }
+    }
+  },
+  "examples": [
+    {
+      "idf_mobilite": true,
+      "contract_version": 1,
+      "stop_name": "Gare Démo",
+      "commune": "Paris",
+      "monitoring_refs": [
+        "STIF:StopPoint:Q:900001:"
+      ],
+      "departures": [
+        {
+          "line_ref": "STIF:Line::C09001:",
+          "direction": "",
+          "aimed": "2026-12-12T08:04:00+00:00",
+          "delay": 0,
+          "status": "onTime",
+          "realtime": true,
+          "platform": null,
+          "at_stop": false,
+          "mission": null,
+          "train_number": null,
+          "stop_ref": "STIF:StopPoint:Q:900001:",
+          "network": "",
+          "operator": "",
+          "running": true,
+          "journey_ref": "900001-J1",
+          "direction_ref": "Aller",
+          "destination_name": "Terminus Nord",
+          "quay_ref": null,
+          "boarding": true,
+          "vehicle_features": [],
+          "train_length": null,
+          "siri_status": "onTime",
+          "line_id": "C09001",
+          "destination": "Terminus Nord",
+          "expected": "2026-12-12T08:04:00+00:00",
+          "line_name": "T9",
+          "line_label": "T9",
+          "mode": "tram",
+          "color": "#CF009E",
+          "text_color": "#FFFFFF",
+          "leave_at": "2026-12-12T07:54:00+00:00",
+          "observed_at": "2026-12-12T08:00:00+00:00"
+        },
+        {
+          "line_ref": "STIF:Line::C09002:",
+          "direction": "",
+          "aimed": "2026-12-12T08:06:00+00:00",
+          "delay": 0,
+          "status": "cancelled",
+          "realtime": true,
+          "platform": null,
+          "at_stop": false,
+          "mission": null,
+          "train_number": null,
+          "stop_ref": "STIF:StopPoint:Q:900001:",
+          "network": "",
+          "operator": "",
+          "running": false,
+          "journey_ref": null,
+          "direction_ref": "Aller",
+          "destination_name": "Porte Démo",
+          "quay_ref": null,
+          "boarding": true,
+          "vehicle_features": [],
+          "train_length": null,
+          "siri_status": "cancelled",
+          "line_id": "C09002",
+          "destination": "Porte Démo",
+          "expected": "2026-12-12T08:06:00+00:00",
+          "line_name": "999",
+          "line_label": "999",
+          "mode": "bus",
+          "color": "#82C8E6",
+          "text_color": "#000000",
+          "leave_at": null,
+          "observed_at": "2026-12-12T08:00:00+00:00"
+        },
+        {
+          "line_ref": "STIF:Line::C09003:",
+          "direction": "",
+          "aimed": "2026-12-12T08:08:00+00:00",
+          "delay": 4,
+          "status": "delayed",
+          "realtime": true,
+          "platform": "B",
+          "at_stop": false,
+          "mission": "ZEMO",
+          "train_number": "123456",
+          "stop_ref": "STIF:StopPoint:Q:900001:",
+          "network": "RER",
+          "operator": "",
+          "running": true,
+          "journey_ref": null,
+          "direction_ref": "Aller",
+          "destination_name": "Terminus Est",
+          "quay_ref": "STIF:StopPoint:Q:900003:",
+          "boarding": true,
+          "vehicle_features": [
+            "shortTrain"
+          ],
+          "train_length": "short",
+          "siri_status": "onTime",
+          "line_id": "C09003",
+          "destination": "Terminus Est",
+          "expected": "2026-12-12T08:12:00+00:00",
+          "line_name": "Z",
+          "line_label": "RER Z",
+          "mode": "rail",
+          "color": "#FFBE00",
+          "text_color": "#000000",
+          "leave_at": "2026-12-12T08:02:00+00:00",
+          "observed_at": "2026-12-12T08:00:00+00:00"
+        }
+      ],
+      "messages": [
+        {
+          "id": "00000000-0000-4000-8000-000000000001",
+          "channel": "Perturbation",
+          "severity": "perturbation",
+          "title": "Trafic interrompu",
+          "text": "Trafic interrompu entre Gare Démo et Porte Démo.",
+          "lines": [
+            "C09003"
+          ],
+          "line_names": [
+            "RER Z"
+          ],
+          "valid_until": "2026-12-12T10:00:00+00:00",
+          "effect": "NO_SERVICE",
+          "source": "bulk",
+          "category": "interrupted",
+          "cause": "perturbation",
+          "scope": "line",
+          "active_from": "2026-12-12T07:00:00+00:00",
+          "updated_at": "2026-12-12T07:30:00+00:00",
+          "sections": []
+        }
+      ],
+      "lines": [
+        {
+          "line_id": "C09002",
+          "line_name": "999",
+          "line_label": "999",
+          "mode": "bus",
+          "network": "",
+          "operator": "",
+          "color": "#82C8E6",
+          "text_color": "#000000",
+          "traffic_status": "ok"
+        },
+        {
+          "line_id": "C09003",
+          "line_name": "Z",
+          "line_label": "RER Z",
+          "mode": "rail",
+          "network": "RER",
+          "operator": "",
+          "color": "#FFBE00",
+          "text_color": "#000000",
+          "traffic_status": "stop"
+        },
+        {
+          "line_id": "C09001",
+          "line_name": "T9",
+          "line_label": "T9",
+          "mode": "tram",
+          "network": "Tramway",
+          "operator": "Demo",
+          "color": "#CF009E",
+          "text_color": "#FFFFFF",
+          "traffic_status": "ok"
+        }
+      ],
+      "last_update": "2026-12-12T08:00:00+00:00",
+      "errors": [],
+      "traffic_status": "stop",
+      "polling": true,
+      "system_polling": true,
+      "next_poll": "2026-12-12T08:01:00+00:00",
+      "walk": {
+        "minutes": 8,
+        "distance_m": 580,
+        "margin": 2,
+        "warn_before": 5,
+        "source": "estimate"
+      },
+      "interest": "hot",
+      "interest_reason": "sync",
+      "poll_interval": 60,
+      "freshness": "fresh",
+      "data_age": 25,
+      "sync_mode": "timed",
+      "sync_until": "2026-12-12T09:00:00+00:00"
+    }
+  ]
+}
